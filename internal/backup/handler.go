@@ -60,7 +60,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	if req.Kind == "" {
 		req.Kind = KindDatabase
 	}
-	b, err := h.svc.Create(req.Kind)
+	b, err := h.svc.Create(r.Context(), req.Kind)
 	if err != nil {
 		if strings.Contains(err.Error(), "unknown kind") {
 			api.WriteError(w, http.StatusBadRequest, "invalid_kind", err.Error())

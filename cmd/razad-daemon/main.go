@@ -29,6 +29,7 @@ import (
 	"github.com/razad/razad/internal/domains"
 	"github.com/razad/razad/internal/install"
 	"github.com/razad/razad/internal/job"
+	"github.com/razad/razad/internal/notification"
 	"github.com/razad/razad/internal/observability"
 	"github.com/razad/razad/internal/org"
 	"github.com/razad/razad/internal/process"
@@ -195,6 +196,11 @@ func main() {
 	// --- Jobs ---
 	jobRepo := job.NewRepository(db)
 	jobSvc := job.NewService(jobRepo)
+	notifSvc := notification.NewService(notification.NewRepository(db), enc)
+	// Run failures go out to every subscribed channel without blocking the tick.
+	jobSvc.SetFailureHook(func(j job.Job, err error) {
+		notifSvc.NotifyJobFailed(j.Name, j.Kind, err.Error())
+	})
 	if err := jobSvc.Register("log_retention", job.RetentionHandler(filepath.Join(cfg.DataDir, "logs"), 14*24*time.Hour)); err != nil {
 		slog.Error("register job handler", "kind", "log_retention", "error", err)
 		os.Exit(1)
@@ -217,8 +223,8 @@ func main() {
 		slog.Error("register job handler", "kind", "certificate_check", "error", err)
 		os.Exit(1)
 	}
-	if err := jobSvc.Register("backup", func(context.Context) (string, error) {
-		b, err := backupSvc.Create(backup.KindDatabase)
+	if err := jobSvc.Register("backup", func(ctx context.Context) (string, error) {
+		b, err := backupSvc.Create(ctx, backup.KindDatabase)
 		if err != nil {
 			return "", err
 		}
@@ -228,6 +234,7 @@ func main() {
 		os.Exit(1)
 	}
 	backupHandler := backup.NewHandler(backupSvc)
+	notifHandler := notification.NewHandler(notifSvc)
 	jobHandler := job.NewHandler(jobSvc)
 	// Defaults are created once; a fresh install gets both without setup.
 	for _, bawaan := range []struct {
@@ -414,6 +421,19 @@ func main() {
 		}
 	}))
 	protected.Handle("/api/v1/backups/", http.HandlerFunc(backupHandler.Item))
+
+	// --- Notification Routes ---
+	protected.Handle("/api/v1/notifications", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			notifHandler.List(w, r)
+		case http.MethodPost:
+			notifHandler.Create(w, r)
+		default:
+			api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+	}))
+	protected.Handle("/api/v1/notifications/", http.HandlerFunc(notifHandler.Item))
 
 	// --- Deployment Routes ---
 	protected.HandleFunc("/api/v1/deployments", deploymentHandler.List)

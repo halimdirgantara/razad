@@ -3,10 +3,12 @@ package backup
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"database/sql"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +44,7 @@ func siapkan(t *testing.T) (*Service, *sql.DB, string) {
 func TestCreateDatabase(t *testing.T) {
 	svc, _, dir := siapkan(t)
 
-	b, err := svc.Create(KindDatabase)
+	b, err := svc.Create(context.Background(), KindDatabase)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -92,7 +94,7 @@ func TestCreateData(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b, err := svc.Create(KindData)
+	b, err := svc.Create(context.Background(), KindData)
 	if err != nil {
 		t.Fatalf("create data: %v", err)
 	}
@@ -121,14 +123,14 @@ func TestPruneMenjagaBatas(t *testing.T) {
 	svc, _, _ := siapkan(t)
 	svc.keep = 2
 
-	pertama, err := svc.Create(KindDatabase)
+	pertama, err := svc.Create(context.Background(), KindDatabase)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := svc.Create(KindDatabase); err != nil {
+	if _, err := svc.Create(context.Background(), KindDatabase); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := svc.Create(KindDatabase); err != nil {
+	if _, err := svc.Create(context.Background(), KindDatabase); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 
@@ -146,7 +148,7 @@ func TestPruneMenjagaBatas(t *testing.T) {
 
 func TestRestoreDatabase(t *testing.T) {
 	svc, db, dir := siapkan(t)
-	b, err := svc.Create(KindDatabase)
+	b, err := svc.Create(context.Background(), KindDatabase)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -191,7 +193,7 @@ func TestRestoreMenolakBerkasRusak(t *testing.T) {
 
 func TestCreateKindTakDikenal(t *testing.T) {
 	svc, _, _ := siapkan(t)
-	if _, err := svc.Create("aneh"); err == nil {
+	if _, err := svc.Create(context.Background(), "aneh"); err == nil {
 		t.Fatal("mau error untuk kind tak dikenal")
 	}
 }
@@ -227,11 +229,11 @@ func TestDuaBackupPadaDetikSama(t *testing.T) {
 	// Waktu dibekukan: kedua backup harus tetap mendapat nama berbeda.
 	svc.now = func() time.Time { return time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC) }
 
-	a, err := svc.Create(KindDatabase)
+	a, err := svc.Create(context.Background(), KindDatabase)
 	if err != nil {
 		t.Fatalf("backup pertama: %v", err)
 	}
-	b, err := svc.Create(KindDatabase)
+	b, err := svc.Create(context.Background(), KindDatabase)
 	if err != nil {
 		t.Fatalf("backup kedua: %v", err)
 	}
@@ -265,4 +267,28 @@ func TestBarisRunningDitandaiSaatMulai(t *testing.T) {
 		t.Error("pesan error kosong")
 	}
 	_ = svc
+}
+
+func TestFolderTakBisaDitulisGagalCepat(t *testing.T) {
+	svc, _, dir := siapkan(t)
+	// Folder backups dibuat lalu dicabut izin tulisnya.
+	if err := os.MkdirAll(filepath.Join(dir, "backups"), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, "backups"), 0o500); err != nil {
+		t.Skipf("chmod tidak berlaku: %v", err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "backups"), 0o700) })
+
+	mulai := time.Now()
+	_, err := svc.Create(context.Background(), KindDatabase)
+	if err == nil {
+		t.Fatal("mau error saat folder tidak bisa ditulis")
+	}
+	if lama := time.Since(mulai); lama > 2*time.Second {
+		t.Errorf("kegagalan terlalu lama: %v", lama)
+	}
+	if !strings.Contains(err.Error(), "not writable") {
+		t.Errorf("pesan kurang jelas: %v", err)
+	}
 }

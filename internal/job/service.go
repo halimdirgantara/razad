@@ -38,13 +38,22 @@ const runTimeout = 5 * time.Minute
 type Service struct {
 	store Store
 
-	mu       sync.RWMutex
-	handlers map[string]JobFunc
+	mu        sync.RWMutex
+	handlers  map[string]JobFunc
+	onFailure func(Job, error)
 }
 
 // NewService creates a job service.
 func NewService(store Store) *Service {
 	return &Service{store: store, handlers: make(map[string]JobFunc)}
+}
+
+// SetFailureHook registers what to do after a run fails. The hook runs in its
+// own goroutine so a slow webhook cannot delay the scheduler.
+func (s *Service) SetFailureHook(f func(Job, error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onFailure = f
 }
 
 // Register binds a job kind to its handler.
@@ -213,6 +222,15 @@ func (s *Service) execute(ctx context.Context, j Job) (*Run, error) {
 	}
 	if err := s.store.FinishRun(run.ID, status, output, errMsg); err != nil {
 		return nil, err
+	}
+
+	if runErr != nil {
+		s.mu.RLock()
+		hook := s.onFailure
+		s.mu.RUnlock()
+		if hook != nil {
+			go hook(j, runErr)
+		}
 	}
 	run.Status = status
 	run.Output = output

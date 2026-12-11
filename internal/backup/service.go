@@ -3,6 +3,7 @@ package backup
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -56,13 +57,23 @@ func (s *Service) Dir() string { return s.dir }
 func (s *Service) List(limit int) ([]Backup, error) { return s.repo.List(limit) }
 
 // Create takes a backup of the given kind and applies retention afterwards.
-func (s *Service) Create(kind string) (*Backup, error) {
+// The context bounds both the SQLite snapshot and the directory walk, so a
+// caller that gives up does not leave the daemon working on a dead request.
+func (s *Service) Create(ctx context.Context, kind string) (*Backup, error) {
 	if kind != KindDatabase && kind != KindData {
 		return nil, fmt.Errorf("backup: unknown kind %q", kind)
 	}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, fmt.Errorf("backup: create dir: %w", err)
 	}
+	// Tanpa preflight, folder tanpa izin tulis membuat VACUUM INTO menggantung
+	// lama alih-alih gagal cepat dengan pesan yang jelas.
+	cek, err := os.CreateTemp(s.dir, ".cek-*")
+	if err != nil {
+		return nil, fmt.Errorf("backup: directory %s is not writable: %w", s.dir, err)
+	}
+	cek.Close()
+	os.Remove(cek.Name())
 
 	stamp := s.now().UTC().Format("20060102-150405")
 	akhiran := ".db"
@@ -79,9 +90,9 @@ func (s *Service) Create(kind string) (*Backup, error) {
 
 	var ukuran int64
 	if kind == KindDatabase {
-		ukuran, err = s.tulisDatabase(tujuan)
+		ukuran, err = s.tulisDatabase(ctx, tujuan)
 	} else {
-		ukuran, err = s.tulisData(tujuan)
+		ukuran, err = s.tulisData(ctx, tujuan)
 	}
 	if err != nil {
 		_ = os.Remove(tujuan)
@@ -126,8 +137,8 @@ func (s *Service) prune() {
 
 // tulisDatabase copies the live database through SQLite itself, so the archive
 // is a consistent snapshot even while the daemon keeps writing.
-func (s *Service) tulisDatabase(tujuan string) (int64, error) {
-	if err := s.snapshotDB(tujuan); err != nil {
+func (s *Service) tulisDatabase(ctx context.Context, tujuan string) (int64, error) {
+	if err := s.snapshotDB(ctx, tujuan); err != nil {
 		return 0, err
 	}
 	// VACUUM INTO honours the umask; the database carries hashes and secrets.
@@ -141,10 +152,10 @@ func (s *Service) tulisDatabase(tujuan string) (int64, error) {
 	return info.Size(), nil
 }
 
-func (s *Service) snapshotDB(tujuan string) error {
+func (s *Service) snapshotDB(ctx context.Context, tujuan string) error {
 	// VACUUM INTO needs a literal path; quote it for SQLite.
 	literal := "'" + strings.ReplaceAll(tujuan, "'", "''") + "'"
-	if _, err := s.db.Exec("VACUUM INTO " + literal); err != nil {
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO "+literal); err != nil {
 		return fmt.Errorf("backup: snapshot database: %w", err)
 	}
 	return nil
@@ -152,7 +163,7 @@ func (s *Service) snapshotDB(tujuan string) error {
 
 // tulisData archives the data directory while swapping the live database file
 // for a consistent snapshot instead of copying it mid-write.
-func (s *Service) tulisData(tujuan string) (int64, error) {
+func (s *Service) tulisData(ctx context.Context, tujuan string) (int64, error) {
 	tmp, err := os.MkdirTemp("", "razad-backup-*")
 	if err != nil {
 		return 0, fmt.Errorf("backup: temp dir: %w", err)
@@ -160,7 +171,7 @@ func (s *Service) tulisData(tujuan string) (int64, error) {
 	defer os.RemoveAll(tmp)
 
 	snapshot := filepath.Join(tmp, "razad.db")
-	if err := s.snapshotDB(snapshot); err != nil {
+	if err := s.snapshotDB(ctx, snapshot); err != nil {
 		return 0, err
 	}
 
@@ -180,6 +191,9 @@ func (s *Service) tulisData(tujuan string) (int64, error) {
 	err = filepath.WalkDir(s.dataDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if cErr := ctx.Err(); cErr != nil {
+			return cErr
 		}
 		if path == s.dataDir {
 			return nil

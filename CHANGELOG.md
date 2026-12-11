@@ -25,10 +25,14 @@ All notable changes to Razad will be documented in this file.
 - A `Backups` page in the panel lists archives with kind, size, time, and status, takes a backup of either kind, downloads one with the auth token attached, and deletes one.
 - A `Jobs` page in the panel: each job shows its kind, interval, state, last and next run, with run-now, pause/resume, delete, and an expandable run history. The create form only offers kinds that do not have a schedule yet, because the daemon keeps one schedule per kind.
 
+- Notification channels (`internal/notification`, migration `0006_notifications`): webhook, Slack, and Discord destinations that receive a message when a background job fails. The URL is encrypted at rest and only `scheme://host/…` is ever returned to the panel. `/api/v1/notifications` lists and creates channels, `PATCH` pauses one, `POST /api/v1/notifications/{id}/test` sends a test message, and every delivery records its HTTP status.
+- A `Notifications` page in the panel lists channels with their masked URL, subscription, last delivery status, and actions to send a test, pause, or delete one.
+
 ### Changed
 - The daemon binds the port before it logs `listening` or starts the scheduler. A second instance now exits `1` with `cannot listen … another razad daemon may own this port`, instead of announcing a listener it does not have and briefly running a second scheduler over the same data directory.
 - `npm run build` rewrites the tracked `web/build/.placeholder` after `vite build`, so building the panel no longer leaves a deleted file in `git status`.
 - Run history is now a proper listing: `GET /api/v1/jobs/{id}/runs` accepts `status`, `since`, `limit`, and `offset`, and answers `{runs, total, limit, offset}` so the panel can show "11–20 of 63" without a second call. The Jobs page gained status, period, and rows-per-page controls plus a Previous/Next pager; changing a filter returns to page one.
+- A backup against an unwritable directory now fails in milliseconds with `directory … is not writable` instead of holding the request for minutes, and the SQLite snapshot respects the caller's context.
 - Scheduling a second job for a kind that already has one now answers `409 job_exists` instead of failing on the database's unique index, and the panel hides such kinds from the form.
 - The panel's API client supports `PATCH` and treats an empty `204` response as success instead of throwing on `.json()`.
 - The active organization is resolved per request: `X-Org-Id` when the user is a member, otherwise the user's first organization. Before this, project and domain handlers always answered `missing_org` because nothing populated the request context.
