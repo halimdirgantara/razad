@@ -22,7 +22,15 @@
 		{ value: 'discord', label: 'Discord' }
 	];
 
-	const EVENTS = [{ value: 'job_failed', label: 'Background job fails' }];
+	const EVENTS = [
+		{ value: 'job_failed', label: 'Background job fails' },
+		{ value: 'deploy_failed', label: 'A deployment fails' }
+	];
+
+	const EVENT_LABEL: Record<string, string> = {
+		job_failed: 'job failed',
+		deploy_failed: 'deploy failed'
+	};
 
 	let daftar = $state<Channel[]>([]);
 	let memuat = $state(true);
@@ -34,7 +42,11 @@
 	let nama = $state('');
 	let kind = $state('webhook');
 	let url = $state('');
-	let event = $state('job_failed');
+	let events = $state<string[]>(['job_failed']);
+
+	function toggleEvent(value: string) {
+		events = events.includes(value) ? events.filter((e) => e !== value) : [...events, value];
+	}
 
 	function waktu(nilai?: string) {
 		if (!nilai) return 'never';
@@ -78,7 +90,7 @@
 				name: nama.trim(),
 				kind,
 				url: url.trim(),
-				events: [event]
+				events
 			});
 			if (!res.data) {
 				error = res.error?.message ?? 'Could not add the channel';
@@ -185,7 +197,7 @@
 						</div>
 						<div class="detail text-muted meta">
 							{KINDS.find((k) => k.value === ch.kind)?.label ?? ch.kind} ·
-							{ch.events.join(', ')} · last delivery
+							{ch.events.map((e) => EVENT_LABEL[e] ?? e).join(' + ')} · last delivery
 							<span class:gagal={ch.last_status && !statusSehat(ch)}>
 								{ch.last_status ? `${ch.last_status} (${waktu(ch.last_sent_at)})` : 'never'}
 							</span>
@@ -233,14 +245,25 @@
 			</label>
 			<label class="penuh">
 				<span>Send when</span>
-				<select bind:value={event}>
+				<div class="pilihan">
 					{#each EVENTS as e}
-						<option value={e.value}>{e.label}</option>
+						<label class="centang">
+							<input
+								type="checkbox"
+								checked={events.includes(e.value)}
+								onchange={() => toggleEvent(e.value)}
+							/>
+							<span>{e.label}</span>
+						</label>
 					{/each}
-				</select>
+				</div>
 			</label>
 			<div class="aksi">
-				<Button type="submit" variant="primary" disabled={menyimpan || !nama.trim() || !url.trim()}>
+				<Button
+					type="submit"
+					variant="primary"
+					disabled={menyimpan || !nama.trim() || !url.trim() || events.length === 0}
+				>
 					{menyimpan ? 'Saving…' : 'Add channel'}
 				</Button>
 			</div>
@@ -342,6 +365,24 @@
 	label span {
 		font-size: var(--font-size-sm);
 		color: var(--text-secondary);
+	}
+	.pilihan {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		padding: 0.5rem 0;
+	}
+	label.centang {
+		flex-direction: row;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	label.centang input {
+		width: auto;
+		accent-color: var(--accent, #1f9d8f);
+	}
+	label.centang span {
+		color: var(--text);
 	}
 	input,
 	select {
