@@ -115,9 +115,13 @@ type App struct {
 	ID        string    `json:"id" db:"id"`
 	ProjectID string    `json:"project_id" db:"project_id"`
 	Name      string    `json:"name" db:"name"`
+	Slug      string    `json:"slug" db:"slug"`
 	GitURL    string    `json:"git_url,omitempty" db:"git_url"`
+	SourceType string   `json:"source_type" db:"source_type"` // git | upload
 	Runtime   string    `json:"runtime" db:"runtime"`
 	StartCmd  string    `json:"start_cmd,omitempty" db:"start_cmd"`
+	BuildCmd  string    `json:"build_cmd,omitempty" db:"build_cmd"`
+	DomainID  string    `json:"domain_id,omitempty" db:"domain_id"`
 	Status    string    `json:"status" db:"status"` // created, deploying, running, stopped, failed, deleted
 	CreatedAt time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`

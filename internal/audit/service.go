@@ -78,3 +78,68 @@ func (s *Service) ListRecent(limit int) ([]Event, error) {
 	}
 	return events, nil
 }
+
+// QueryFilter narrows the events returned by Query.
+type QueryFilter struct {
+	ActorUserID string
+	Action      string
+	EntityType  string
+	EntityID    string
+	Since       *time.Time
+	Until       *time.Time
+	Limit       int
+}
+
+// Query returns events matching the filter, ordered by created_at desc.
+func (s *Service) Query(f QueryFilter) ([]Event, error) {
+	if f.Limit <= 0 {
+		f.Limit = 50
+	}
+	if f.Limit > 500 {
+		f.Limit = 500
+	}
+
+	q := `SELECT id, actor_user_id, action, entity_type, entity_id, metadata_json, created_at FROM audit_events WHERE 1=1`
+	args := []any{}
+	if f.ActorUserID != "" {
+		q += ` AND actor_user_id = ?`
+		args = append(args, f.ActorUserID)
+	}
+	if f.Action != "" {
+		q += ` AND action = ?`
+		args = append(args, f.Action)
+	}
+	if f.EntityType != "" {
+		q += ` AND entity_type = ?`
+		args = append(args, f.EntityType)
+	}
+	if f.EntityID != "" {
+		q += ` AND entity_id = ?`
+		args = append(args, f.EntityID)
+	}
+	if f.Since != nil {
+		q += ` AND created_at >= ?`
+		args = append(args, *f.Since)
+	}
+	if f.Until != nil {
+		q += ` AND created_at <= ?`
+		args = append(args, *f.Until)
+	}
+	q += ` ORDER BY created_at DESC LIMIT ?`
+	args = append(args, f.Limit)
+
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("audit: query: %w", err)
+	}
+	defer rows.Close()
+	var events []Event
+	for rows.Next() {
+		var e Event
+		if err := rows.Scan(&e.ID, &e.ActorUserID, &e.Action, &e.EntityType, &e.EntityID, &e.MetadataJSON, &e.CreatedAt); err != nil {
+			return nil, fmt.Errorf("audit: scan: %w", err)
+		}
+		events = append(events, e)
+	}
+	return events, nil
+}

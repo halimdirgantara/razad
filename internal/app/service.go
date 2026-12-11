@@ -1,9 +1,13 @@
 package app
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -362,7 +366,184 @@ func (s *Service) Delete(ctx context.Context, userID, appID string) error {
 	return s.repo.Delete(appID)
 }
 
-// SetEnvVars sets environment variables for an app (encrypted at rest).
+// MaxUploadBytes is the hard cap on uploaded archive size.
+const MaxUploadBytes = 100 << 20 // 100 MiB
+
+// UploadSource accepts a tar.gz or zip archive and extracts it into the app
+// work directory. The app's source_type is set to "upload" so subsequent
+// deploys use the cached workspace.
+func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, size int64) (*domain.App, error) {
+	if _, err := s.repo.FindByIDForUser(userID, appID); err != nil {
+		return nil, ErrNotFound
+	}
+	if size > MaxUploadBytes {
+		return nil, fmt.Errorf("app: upload too large (%d > %d bytes)", size, MaxUploadBytes)
+	}
+
+	workDir, err := s.prepareAppDir(appID)
+	if err != nil {
+		return nil, fmt.Errorf("app: prepare workdir: %w", err)
+	}
+
+	archivePath := filepath.Join(workDir, "_upload-"+filepath.Base(filename))
+	if err := writeToTemp(archivePath, body); err != nil {
+		return nil, fmt.Errorf("app: write upload: %w", err)
+	}
+	if err := extractArchive(archivePath, filename, workDir); err != nil {
+		_ = os.Remove(archivePath)
+		return nil, fmt.Errorf("app: extract archive: %w", err)
+	}
+	// Archive extraction succeeded; remove the temp file.
+	_ = os.Remove(archivePath)
+
+	if entries, err := os.ReadDir(workDir); err == nil && len(entries) == 0 {
+		return nil, fmt.Errorf("app: archive contained no files")
+	}
+
+	if err := s.repo.SetSourceType(appID, "upload"); err != nil {
+		return nil, err
+	}
+	s.recordAudit(context.Background(), userID, "app.upload", "app", appID, map[string]any{
+		"filename": filename, "bytes": size,
+	})
+	return s.repo.FindByIDForUser(userID, appID)
+}
+
+// writeToTemp streams an upload to a temporary file in workDir.
+func writeToTemp(path string, body io.Reader) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(f, body)
+	return err
+}
+
+// extractArchive detects tar.gz or zip by filename suffix and extracts to
+// dest. Other formats are rejected.
+func extractArchive(archivePath, filename, dest string) error {
+	lower := strings.ToLower(filename)
+	switch {
+	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
+		return untarGz(archivePath, dest)
+	case strings.HasSuffix(lower, ".zip"):
+		return unzip(archivePath, dest)
+	default:
+		return fmt.Errorf("unsupported archive format: %s", filename)
+	}
+}
+
+func untarGz(archivePath, dest string) error {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("gzip reader: %w", err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("tar: %w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir {
+			continue
+		}
+		// Path-traversal guard: reject absolute paths and `..` segments
+		// regardless of how they would resolve.
+		if filepath.IsAbs(hdr.Name) || strings.HasPrefix(hdr.Name, "/") {
+			return fmt.Errorf("illegal path in archive: %s", hdr.Name)
+		}
+		target := filepath.Join(dest, hdr.Name)
+		rel, err := filepath.Rel(dest, target)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			return fmt.Errorf("illegal path in archive: %s", hdr.Name)
+		}
+		if hdr.Typeflag == tar.TypeDir {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		out, err := os.Create(target)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, tr); err != nil {
+			_ = out.Close()
+			return err
+		}
+		_ = out.Close()
+	}
+}
+
+// unzip is a minimal ZIP extractor that handles deflate-stored entries.
+func unzip(archivePath, dest string) error {
+	r, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	for _, f := range r.File {
+		if filepath.IsAbs(f.Name) || strings.HasPrefix(f.Name, "/") {
+			return fmt.Errorf("illegal path in archive: %s", f.Name)
+		}
+		target := filepath.Join(dest, f.Name)
+		rel, err := filepath.Rel(dest, target)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			return fmt.Errorf("illegal path in archive: %s", f.Name)
+		}
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		zr, err := f.Open()
+		if err != nil {
+			return err
+		}
+		out, err := os.Create(target)
+		if err != nil {
+			_ = zr.Close()
+			return err
+		}
+		if _, err := io.Copy(out, zr); err != nil {
+			_ = zr.Close()
+			_ = out.Close()
+			return err
+		}
+		_ = zr.Close()
+		_ = out.Close()
+	}
+	return nil
+}
+
+// DeleteEnvVar removes a single env var by key.
+func (s *Service) DeleteEnvVar(userID, appID, key string) error {
+	if _, err := s.repo.FindByIDForUser(userID, appID); err != nil {
+		return ErrNotFound
+	}
+	if err := s.repo.DeleteEnvVar(appID, key); err != nil {
+		return err
+	}
+	s.recordAudit(context.Background(), userID, "app.env.delete", "app", appID, map[string]any{"key": key})
+	return nil
+}
 func (s *Service) SetEnvVars(userID, appID string, vars []EnvVarInput) error {
 	if _, err := s.repo.FindByIDForUser(userID, appID); err != nil {
 		return ErrNotFound

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/razad/razad/internal/domain"
 )
@@ -16,6 +17,59 @@ type Repository struct {
 // NewRepository creates an app repository.
 func NewRepository(db *sql.DB) *Repository {
 	return &Repository{db: db}
+}
+
+const appColumns = `a.id, a.project_id, a.name, a.slug, a.git_url, a.source_type,
+	a.runtime, a.start_cmd, a.build_cmd, a.domain_id, a.status,
+	a.created_at, a.updated_at`
+
+const appBareColumns = `id, project_id, name, slug, git_url, source_type,
+	runtime, start_cmd, build_cmd, domain_id, status,
+	created_at, updated_at`
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func scanApp(row scanner) (*domain.App, error) {
+	app := &domain.App{}
+	var gitURL sql.NullString
+	var startCmd sql.NullString
+	var buildCmd sql.NullString
+	var domainID sql.NullString
+	if err := row.Scan(
+		&app.ID, &app.ProjectID, &app.Name, &app.Slug, &gitURL, &app.SourceType,
+		&app.Runtime, &startCmd, &buildCmd, &domainID, &app.Status,
+		&app.CreatedAt, &app.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	app.GitURL = gitURL.String
+	app.StartCmd = startCmd.String
+	app.BuildCmd = buildCmd.String
+	app.DomainID = domainID.String
+	return app, nil
+}
+
+func scanApps(rows *sql.Rows) ([]domain.App, error) {
+	var apps []domain.App
+	for rows.Next() {
+		var a domain.App
+		var gitURL, startCmd, buildCmd, domainID sql.NullString
+		if err := rows.Scan(
+			&a.ID, &a.ProjectID, &a.Name, &a.Slug, &gitURL, &a.SourceType,
+			&a.Runtime, &startCmd, &buildCmd, &domainID, &a.Status,
+			&a.CreatedAt, &a.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("app: list scan: %w", err)
+		}
+		a.GitURL = gitURL.String
+		a.StartCmd = startCmd.String
+		a.BuildCmd = buildCmd.String
+		a.DomainID = domainID.String
+		apps = append(apps, a)
+	}
+	return apps, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -45,30 +99,6 @@ func (r *Repository) canAccessApp(userID, appID string) (bool, error) {
 		appID, userID,
 	).Scan(&count)
 	return count > 0, err
-}
-
-func scanApp(row scanner) (*domain.App, error) {
-	app := &domain.App{}
-	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.GitURL, &app.Runtime, &app.StartCmd, &app.Status, &app.CreatedAt, &app.UpdatedAt); err != nil {
-		return nil, err
-	}
-	return app, nil
-}
-
-type scanner interface {
-	Scan(dest ...any) error
-}
-
-func scanApps(rows *sql.Rows) ([]domain.App, error) {
-	var apps []domain.App
-	for rows.Next() {
-		var a domain.App
-		if err := rows.Scan(&a.ID, &a.ProjectID, &a.Name, &a.GitURL, &a.Runtime, &a.StartCmd, &a.Status, &a.CreatedAt, &a.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("app: list scan: %w", err)
-		}
-		apps = append(apps, a)
-	}
-	return apps, nil
 }
 
 func (r *Repository) firstProjectForUser(userID string) (string, error) {
@@ -110,9 +140,9 @@ func (r *Repository) ensurePersonalProjectForUser(userID string) (string, error)
 	defer tx.Rollback()
 
 	if _, err := tx.Exec(
-		`INSERT OR IGNORE INTO organizations (id, name, slug, created_at, updated_at)
-		 VALUES (?, ?, ?, datetime('now'), datetime('now'))`,
-		orgID, orgName, orgSlug,
+		`INSERT OR IGNORE INTO organizations (id, name, slug, owner_user_id, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))`,
+		orgID, orgName, orgSlug, userID,
 	); err != nil {
 		return "", fmt.Errorf("app: ensure organization: %w", err)
 	}
@@ -158,6 +188,56 @@ func (r *Repository) resolveProjectForCreate(userID, requestedProjectID string) 
 	return requestedProjectID, nil
 }
 
+// slugify derives a URL-safe slug from an arbitrary name. Falls back to a
+// hash-derived slug for names that contain no usable characters.
+func slugify(name string) string {
+	s := strings.ToLower(strings.TrimSpace(name))
+	var b strings.Builder
+	prevDash := false
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			prevDash = false
+		case r == ' ' || r == '-' || r == '_' || r == '.':
+			if !prevDash && b.Len() > 0 {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		out = "app"
+	}
+	if len(out) > 50 {
+		out = out[:50]
+	}
+	return out
+}
+
+// uniqueAppSlug finds a slug that does not collide within the project. If
+// the base slug is unused, it is returned as-is; otherwise a numeric suffix
+// is appended.
+func (r *Repository) uniqueAppSlug(projectID, base string) (string, error) {
+	candidate := base
+	for i := 1; i < 1000; i++ {
+		var count int
+		err := r.db.QueryRow(
+			`SELECT COUNT(*) FROM apps WHERE project_id = ? AND slug = ?`,
+			projectID, candidate,
+		).Scan(&count)
+		if err != nil {
+			return "", fmt.Errorf("app: check slug uniqueness: %w", err)
+		}
+		if count == 0 {
+			return candidate, nil
+		}
+		candidate = fmt.Sprintf("%s-%d", base, i+1)
+	}
+	return "", fmt.Errorf("app: could not allocate unique slug for base %q", base)
+}
+
 // ---------------------------------------------------------------------------
 // Apps
 // ---------------------------------------------------------------------------
@@ -169,40 +249,55 @@ func (r *Repository) CreateForUser(userID, projectID, name, gitURL, runtime, sta
 		return nil, err
 	}
 
+	slug, err := r.uniqueAppSlug(resolvedProjectID, slugify(name))
+	if err != nil {
+		return nil, err
+	}
+
+	sourceType := "git"
+	if gitURL == "" {
+		sourceType = "upload"
+	}
+
 	app := &domain.App{}
+	var gitURLOut, startCmdOut, buildCmd, domainID sql.NullString
 	err = r.db.QueryRow(
-		`INSERT INTO apps (id, project_id, name, git_url, runtime, start_cmd, status, created_at, updated_at)
-		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, 'created', datetime('now'), datetime('now'))
-		 RETURNING id, project_id, name, git_url, runtime, start_cmd, status, created_at, updated_at`,
-		resolvedProjectID, name, gitURL, runtime, startCmd,
-	).Scan(&app.ID, &app.ProjectID, &app.Name, &app.GitURL, &app.Runtime, &app.StartCmd, &app.Status, &app.CreatedAt, &app.UpdatedAt)
+		`INSERT INTO apps (id, project_id, name, slug, git_url, source_type, runtime, start_cmd, status, created_at, updated_at)
+		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, 'created', datetime('now'), datetime('now'))
+		 RETURNING `+appBareColumns,
+		resolvedProjectID, name, slug, nullable(gitURL), sourceType, runtime, nullable(startCmd),
+	).Scan(
+		&app.ID, &app.ProjectID, &app.Name, &app.Slug, &gitURLOut, &app.SourceType,
+		&app.Runtime, &startCmdOut, &buildCmd, &domainID, &app.Status,
+		&app.CreatedAt, &app.UpdatedAt,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("app: create: %w", err)
 	}
+	app.GitURL = gitURLOut.String
+	app.StartCmd = startCmdOut.String
+	app.BuildCmd = buildCmd.String
+	app.DomainID = domainID.String
 	return app, nil
 }
 
 // FindByIDForUser retrieves an app by ID for an authorized user.
 func (r *Repository) FindByIDForUser(userID, id string) (*domain.App, error) {
-	app := &domain.App{}
-	err := r.db.QueryRow(
-		`SELECT a.id, a.project_id, a.name, a.git_url, a.runtime, a.start_cmd, a.status, a.created_at, a.updated_at
+	row := r.db.QueryRow(
+		`SELECT `+appColumns+`
 		 FROM apps a
 		 JOIN projects p ON p.id = a.project_id
 		 JOIN organization_members om ON om.organization_id = p.organization_id
 		 WHERE a.id = ? AND om.user_id = ?`,
 		id, userID,
-	).Scan(&app.ID, &app.ProjectID, &app.Name, &app.GitURL, &app.Runtime, &app.StartCmd, &app.Status, &app.CreatedAt, &app.UpdatedAt)
-	if err != nil {
-		return nil, fmt.Errorf("app: find by id: %w", err)
-	}
-	return app, nil
+	)
+	return scanApp(row)
 }
 
 // ListAllForUser returns all apps the user is allowed to see.
 func (r *Repository) ListAllForUser(userID string) ([]domain.App, error) {
 	rows, err := r.db.Query(
-		`SELECT a.id, a.project_id, a.name, a.git_url, a.runtime, a.start_cmd, a.status, a.created_at, a.updated_at
+		`SELECT `+appColumns+`
 		 FROM apps a
 		 JOIN projects p ON p.id = a.project_id
 		 JOIN organization_members om ON om.organization_id = p.organization_id
@@ -220,7 +315,7 @@ func (r *Repository) ListAllForUser(userID string) ([]domain.App, error) {
 // ListByProjectForUser returns all apps in a project if the user can access it.
 func (r *Repository) ListByProjectForUser(userID, projectID string) ([]domain.App, error) {
 	rows, err := r.db.Query(
-		`SELECT a.id, a.project_id, a.name, a.git_url, a.runtime, a.start_cmd, a.status, a.created_at, a.updated_at
+		`SELECT `+appColumns+`
 		 FROM apps a
 		 JOIN projects p ON p.id = a.project_id
 		 JOIN organization_members om ON om.organization_id = p.organization_id
@@ -240,6 +335,15 @@ func (r *Repository) UpdateStatus(id, status string) error {
 	_, err := r.db.Exec(
 		`UPDATE apps SET status = ?, updated_at = datetime('now') WHERE id = ?`,
 		status, id,
+	)
+	return err
+}
+
+// SetSourceType updates an app's source_type (e.g. from "git" to "upload").
+func (r *Repository) SetSourceType(id, sourceType string) error {
+	_, err := r.db.Exec(
+		`UPDATE apps SET source_type = ?, updated_at = datetime('now') WHERE id = ?`,
+		sourceType, id,
 	)
 	return err
 }
@@ -301,6 +405,19 @@ func (r *Repository) ListDeployments(appID string) ([]domain.AppDeployment, erro
 	return deploys, nil
 }
 
+// FindDeploymentByID returns a single deployment by ID.
+func (r *Repository) FindDeploymentByID(id string) (*domain.AppDeployment, error) {
+	d := &domain.AppDeployment{}
+	err := r.db.QueryRow(
+		`SELECT id, app_id, version, status, log, created_at, updated_at
+		 FROM app_deployments WHERE id = ?`, id,
+	).Scan(&d.ID, &d.AppID, &d.Version, &d.Status, &d.Log, &d.CreatedAt, &d.UpdatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("app: find deployment: %w", err)
+	}
+	return d, nil
+}
+
 // ---------------------------------------------------------------------------
 // Env Vars
 // ---------------------------------------------------------------------------
@@ -314,6 +431,21 @@ func (r *Repository) UpsertEnvVar(appID, key, encryptedValue string) error {
 		appID, key, encryptedValue,
 	)
 	return err
+}
+
+// DeleteEnvVar removes a single environment variable by key.
+func (r *Repository) DeleteEnvVar(appID, key string) error {
+	res, err := r.db.Exec(
+		`DELETE FROM app_env_vars WHERE app_id = ? AND key = ?`, appID, key,
+	)
+	if err != nil {
+		return fmt.Errorf("app: delete env var: %w", err)
+	}
+	rows, _ := res.RowsAffected()
+	if rows == 0 {
+		return fmt.Errorf("app: env var not found")
+	}
+	return nil
 }
 
 // ListEnvVars returns all env var keys (values are redacted) for an app.
@@ -348,4 +480,13 @@ func (r *Repository) ListEnvVarsWithValues(appID string) ([]domain.AppEnvVar, er
 		vars = append(vars, v)
 	}
 	return vars, nil
+}
+
+// nullable returns a nil interface{} for empty strings so the SQL driver
+// stores them as NULL instead of "".
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

@@ -278,6 +278,92 @@ func (h *Handler) Env(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// EnvKey handles DELETE /api/v1/apps/{id}/env/{key}.
+func (h *Handler) EnvKey(w http.ResponseWriter, r *http.Request) {
+	userID := auth.GetUserID(r)
+	if userID == "" {
+		api.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/apps/"), "/")
+	if len(parts) < 3 || parts[1] != "env" {
+		api.WriteError(w, http.StatusBadRequest, "invalid_path", "expected /api/v1/apps/{id}/env/{key}")
+		return
+	}
+	id := parts[0]
+	key := parts[2]
+	switch r.Method {
+	case http.MethodDelete:
+		if err := h.svc.DeleteEnvVar(userID, id, key); err != nil {
+			api.WriteError(w, http.StatusForbidden, "env_delete_failed", err.Error())
+			return
+		}
+		api.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	case http.MethodPut:
+		var body struct {
+			Value string `json:"value"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			api.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+			return
+		}
+		if err := h.svc.SetEnvVars(userID, id, []EnvVarInput{{Key: key, Value: body.Value}}); err != nil {
+			api.WriteError(w, http.StatusForbidden, "env_put_failed", err.Error())
+			return
+		}
+		api.WriteJSON(w, http.StatusOK, map[string]string{"status": "saved", "key": key})
+	default:
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use PUT or DELETE")
+	}
+}
+
+// Upload handles POST /api/v1/apps/{id}/upload — accepts a tar.gz or zip
+// archive as multipart/form-data with field name "archive".
+func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
+	userID := auth.GetUserID(r)
+	if userID == "" {
+		api.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+	if r.Method != http.MethodPost {
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
+		return
+	}
+	id := extractID(r.URL.Path, "/api/v1/apps/")
+	id = strings.TrimSuffix(id, "/upload")
+	if id == "" {
+		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing app id")
+		return
+	}
+	// 100 MiB hard cap.
+	if err := r.ParseMultipartForm(100 << 20); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "invalid_form", err.Error())
+		return
+	}
+	file, header, err := r.FormFile("archive")
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "missing_archive", "expected 'archive' form field")
+		return
+	}
+	defer file.Close()
+
+	app, err := h.svc.UploadSource(userID, id, header.Filename, file, header.Size)
+	if err != nil {
+		code := "upload_failed"
+		status := http.StatusBadRequest
+		switch {
+		case err == ErrNotFound:
+			status = http.StatusNotFound
+			code = "not_found"
+		case strings.Contains(err.Error(), "too large"):
+			status = http.StatusRequestEntityTooLarge
+		}
+		api.WriteError(w, status, code, err.Error())
+		return
+	}
+	api.WriteJSON(w, http.StatusCreated, app)
+}
+
 func extractID(path, prefix string) string {
 	rest := strings.TrimPrefix(path, prefix)
 	if rest == path || rest == "" {

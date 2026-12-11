@@ -57,7 +57,7 @@ func seedTenantData(t *testing.T, db *sql.DB) {
 			t.Fatalf("seed db: %v", err)
 		}
 	}
-	mustExec(`INSERT INTO organizations (id, name, slug, created_at, updated_at) VALUES (?, ?, ?, datetime('now'), datetime('now'))`, testOrgID, "Test Org", "test-org")
+	mustExec(`INSERT INTO organizations (id, name, slug, owner_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))`, testOrgID, "Test Org", "test-org", testUserID)
 	mustExec(`INSERT INTO organization_members (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, ?, datetime('now'))`, "member-1", testOrgID, testUserID, "admin")
 	mustExec(`INSERT INTO projects (id, organization_id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))`, testProjectID, testOrgID, "Test Project", "test-project")
 }
