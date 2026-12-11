@@ -20,6 +20,7 @@
 		{ href: '/events', label: 'Events', icon: '⚡' },
 		{ href: '/audit', label: 'Audit', icon: '◷' },
 		{ href: '/jobs', label: 'Jobs', icon: '⏱' },
+		{ href: '/notifications', label: 'Notifications', icon: '✦' },
 		{ href: '/ai', label: 'Razad AI', icon: '◆' },
 		{ href: '/policies', label: 'Policies', icon: '⊡' },
 		{ href: '/settings', label: 'Settings', icon: '⚙' },
@@ -34,7 +35,7 @@
 			hrefs: ['/apps', '/deployments', '/domains', '/databases', '/backups', '/services']
 		},
 		{ name: 'Observability', hrefs: ['/logs', '/events', '/audit'] },
-		{ name: 'Automation', hrefs: ['/jobs', '/ai', '/policies'] },
+		{ name: 'Automation', hrefs: ['/jobs', '/notifications', '/ai', '/policies'] },
 		{ name: 'System', hrefs: ['/settings'] }
 	];
 
