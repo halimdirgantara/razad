@@ -14,6 +14,7 @@
 		{ href: '/deployments', label: 'Deployments', icon: '↻' },
 		{ href: '/domains', label: 'Domains', icon: '◈' },
 		{ href: '/databases', label: 'Databases', icon: '⛁' },
+		{ href: '/backups', label: 'Backups', icon: '⇩' },
 		{ href: '/services', label: 'Services', icon: '⚙' },
 		{ href: '/logs', label: 'Logs', icon: '☰' },
 		{ href: '/events', label: 'Events', icon: '⚡' },
@@ -24,13 +25,25 @@
 		{ href: '/settings', label: 'Settings', icon: '⚙' },
 	];
 
-	const sections = [
-		{ name: 'Overview', items: [navItems[0]] },
-		{ name: 'Infrastructure', items: navItems.slice(1, 6) },
-		{ name: 'Observability', items: navItems.slice(6, 9) },
-		{ name: 'Automation', items: navItems.slice(9, 12) },
-		{ name: 'System', items: [navItems[12]] },
+	// Kelompok ditulis dengan href, bukan indeks, supaya menyisipkan menu baru
+	// tidak menggeser halaman ke kelompok yang salah.
+	const kelompok = [
+		{ name: 'Overview', hrefs: ['/'] },
+		{
+			name: 'Infrastructure',
+			hrefs: ['/apps', '/deployments', '/domains', '/databases', '/backups', '/services']
+		},
+		{ name: 'Observability', hrefs: ['/logs', '/events', '/audit'] },
+		{ name: 'Automation', hrefs: ['/jobs', '/ai', '/policies'] },
+		{ name: 'System', hrefs: ['/settings'] }
 	];
+
+	const sections = kelompok.map((k) => ({
+		name: k.name,
+		items: k.hrefs
+			.map((href) => navItems.find((i) => i.href === href))
+			.filter((i): i is (typeof navItems)[number] => Boolean(i))
+	}));
 </script>
 
 <aside class="sidebar" class:mobile-open={mobileOpen}>
