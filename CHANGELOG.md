@@ -12,8 +12,16 @@ All notable changes to Razad will be documented in this file.
 - AI orchestration scaffold with a protected `/api/v1/ai` endpoint, safe action registry, and audit logging.
 - Database management API and UI for listing, provisioning, and lifecycle control of database instances, with real daemon-backed provisioning via the process runner/service manager.
 - Regression coverage for public Git-based app deploys, including clone, runtime detection, and short-lived process failure handling.
+- Deployment service and `/api/v1/deployments` routes: list history per app, roll back to the prior successful deployment, redeploy the latest version, and read a single deployment.
+- Domain bindings (`internal/domains`) with validation, repository access, and `/api/v1/domains` routes.
+- Project CRUD scoped to an organization (`internal/projects`) with `/api/v1/projects` routes.
+- Installer package (`internal/install`) that renders a systemd unit, plus `scripts/install.sh` for a first-run setup.
+- SSL certificate tracking: `internal/ssl` now persists certificates and drives issue/renew instead of returning stubs, with `/api/v1/ssl/*` routes wired in the daemon.
 
 ### Changed
+- The active organization is resolved per request: `X-Org-Id` when the user is a member, otherwise the user's first organization. Before this, project and domain handlers always answered `missing_org` because nothing populated the request context.
+- Database instances store passwords and connection strings in `*_encrypted` columns; encryption and decryption happen in the service layer, so plaintext credentials no longer sit in the table.
+- Rollback now only considers deployments older than the one being rolled back; the previous adapter could pick a newer successful deployment when the reference was not the latest.
 - Dashboard system health now sends the stored bearer token when calling `/api/v1/health/stats`, fixing post-login 401s in local dev and browser sessions.
 - App creation now auto-resolves or bootstraps a personal default workspace for users who do not yet belong to any organization/project, avoiding `sql: no rows in result set` / `403` failures on first app creation.
 - App detail page now connects to the backend WebSocket origin during local development so live logs work from Vite dev servers.

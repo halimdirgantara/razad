@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/razad/razad/internal/api"
 	"github.com/razad/razad/internal/ai"
+	"github.com/razad/razad/internal/api"
 	"github.com/razad/razad/internal/app"
 	"github.com/razad/razad/internal/audit"
 	"github.com/razad/razad/internal/auth"
@@ -27,13 +27,13 @@ import (
 	"github.com/razad/razad/internal/deployments"
 	"github.com/razad/razad/internal/domains"
 	"github.com/razad/razad/internal/install"
+	"github.com/razad/razad/internal/observability"
 	"github.com/razad/razad/internal/org"
 	"github.com/razad/razad/internal/process"
 	"github.com/razad/razad/internal/projects"
 	"github.com/razad/razad/internal/proxy"
 	"github.com/razad/razad/internal/server"
 	"github.com/razad/razad/internal/ssl"
-	"github.com/razad/razad/internal/observability"
 	websocketpkg "github.com/razad/razad/internal/websocket"
 	"github.com/razad/razad/web"
 )
@@ -196,7 +196,11 @@ func main() {
 	router.HandleFunc("/api/v1/auth/logout", authHandler.Logout)
 	router.HandleFunc("/api/v1/auth/register", authHandler.Register)
 
-	protected := router.Group(authMiddleware)
+	// Authenticate first, then resolve the active organization: project and
+	// domain handlers scope every query by requestctx.OrgID.
+	protected := router.Group(func(next http.Handler) http.Handler {
+		return authMiddleware(org.Middleware(orgRepo)(next))
+	})
 	protected.HandleFunc("/api/v1/health/stats", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, http.StatusOK, healthCollector.Collect())
 	})
