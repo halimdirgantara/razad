@@ -34,6 +34,16 @@ func (h *Handler) userID(r *http.Request) string {
 	return requestctx.UserID(r.Context())
 }
 
+// safeList converts materialized instances to a safe representation, dropping
+// passwords and connection strings from the wire response.
+func safeList(items []Instance) []SafeInstance {
+	out := make([]SafeInstance, 0, len(items))
+	for _, i := range items {
+		out = append(out, SafeMaterialize(&i))
+	}
+	return out
+}
+
 // List handles GET /api/v1/databases.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -50,7 +60,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusInternalServerError, "list_failed", "could not list databases")
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, instances)
+	api.WriteJSON(w, http.StatusOK, safeList(instances))
 }
 
 // Create handles POST /api/v1/databases.
@@ -83,7 +93,14 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, status, code, err.Error())
 		return
 	}
-	api.WriteJSON(w, http.StatusCreated, inst)
+	// On create, return the decrypted credentials exactly once via the
+	// safe representation + a one-time `initial_credentials` payload. This
+	// gives the UI a chance to display the password without persisting it
+	// in subsequent list/get responses.
+	api.WriteJSON(w, http.StatusCreated, map[string]any{
+		"instance":            SafeMaterialize(inst),
+		"initial_credentials": h.credentialsOrNil(userID, inst.ID),
+	})
 }
 
 // Get handles GET /api/v1/databases/{id}.
@@ -107,7 +124,40 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusNotFound, "not_found", "database not found")
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, inst)
+	api.WriteJSON(w, http.StatusOK, SafeMaterialize(inst))
+}
+
+// Credentials handles GET /api/v1/databases/{id}/credentials.
+func (h *Handler) Credentials(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+		return
+	}
+	userID := h.userID(r)
+	if userID == "" {
+		api.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+	id := extractID(r.URL.Path, "/api/v1/databases/")
+	id = strings.TrimSuffix(id, "/credentials")
+	if id == "" {
+		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing database id")
+		return
+	}
+	creds, err := h.svc.RevealCredential(userID, id)
+	if err != nil {
+		api.WriteError(w, http.StatusNotFound, "not_found", "database not found")
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, creds)
+}
+
+func (h *Handler) credentialsOrNil(userID, id string) *Credentials {
+	creds, err := h.svc.RevealCredential(userID, id)
+	if err != nil {
+		return nil
+	}
+	return creds
 }
 
 // Deploy handles POST /api/v1/databases/{id}/deploy.
@@ -132,7 +182,7 @@ func (h *Handler) Deploy(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "deploy_failed", err.Error())
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, inst)
+	api.WriteJSON(w, http.StatusOK, SafeMaterialize(inst))
 }
 
 // Stop handles POST /api/v1/databases/{id}/stop.
@@ -157,7 +207,7 @@ func (h *Handler) Stop(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "stop_failed", err.Error())
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, inst)
+	api.WriteJSON(w, http.StatusOK, SafeMaterialize(inst))
 }
 
 // Restart handles POST /api/v1/databases/{id}/restart.
@@ -182,7 +232,7 @@ func (h *Handler) Restart(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "restart_failed", err.Error())
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, inst)
+	api.WriteJSON(w, http.StatusOK, SafeMaterialize(inst))
 }
 
 // Status handles GET /api/v1/databases/{id}/status.
@@ -207,7 +257,7 @@ func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "status_failed", err.Error())
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, inst)
+	api.WriteJSON(w, http.StatusOK, SafeMaterialize(inst))
 }
 
 // Delete handles DELETE /api/v1/databases/{id}.

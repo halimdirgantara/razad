@@ -58,7 +58,7 @@ func (s *Service) Create(name, slug, creatorUserID string) (*Organization, error
 		return nil, ErrSlugTaken
 	}
 
-	org, err := s.repo.Create(name, slug)
+	org, err := s.repo.Create(name, slug, creatorUserID)
 	if err != nil {
 		return nil, fmt.Errorf("org: create: %w", err)
 	}

@@ -15,16 +15,18 @@ func NewRepository(db *sql.DB) *Repository {
 	return &Repository{db: db}
 }
 
+const orgColumns = `id, name, slug, owner_user_id, created_at, updated_at`
+
 // Create inserts a new organization.
-func (r *Repository) Create(name, slug string) (*Organization, error) {
+func (r *Repository) Create(name, slug, ownerUserID string) (*Organization, error) {
 	org := &Organization{}
 
 	err := r.db.QueryRow(
-		`INSERT INTO organizations (id, name, slug, created_at, updated_at)
-		 VALUES (lower(hex(randomblob(16))), ?, ?, datetime('now'), datetime('now'))
-		 RETURNING id, name, slug, created_at, updated_at`,
-		name, slug,
-	).Scan(&org.ID, &org.Name, &org.Slug, &org.CreatedAt, &org.UpdatedAt)
+		`INSERT INTO organizations (id, name, slug, owner_user_id, created_at, updated_at)
+		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, datetime('now'), datetime('now'))
+		 RETURNING `+orgColumns,
+		name, slug, ownerUserID,
+	).Scan(&org.ID, &org.Name, &org.Slug, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt)
 
 	if err != nil {
 		return nil, fmt.Errorf("org: create: %w", err)
@@ -38,8 +40,8 @@ func (r *Repository) FindByID(id string) (*Organization, error) {
 	org := &Organization{}
 
 	err := r.db.QueryRow(
-		`SELECT id, name, slug, created_at, updated_at FROM organizations WHERE id = ?`, id,
-	).Scan(&org.ID, &org.Name, &org.Slug, &org.CreatedAt, &org.UpdatedAt)
+		`SELECT `+orgColumns+` FROM organizations WHERE id = ?`, id,
+	).Scan(&org.ID, &org.Name, &org.Slug, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt)
 
 	if err != nil {
 		return nil, fmt.Errorf("org: find by id: %w", err)
@@ -53,8 +55,8 @@ func (r *Repository) FindBySlug(slug string) (*Organization, error) {
 	org := &Organization{}
 
 	err := r.db.QueryRow(
-		`SELECT id, name, slug, created_at, updated_at FROM organizations WHERE slug = ?`, slug,
-	).Scan(&org.ID, &org.Name, &org.Slug, &org.CreatedAt, &org.UpdatedAt)
+		`SELECT `+orgColumns+` FROM organizations WHERE slug = ?`, slug,
+	).Scan(&org.ID, &org.Name, &org.Slug, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt)
 
 	if err != nil {
 		return nil, fmt.Errorf("org: find by slug: %w", err)
@@ -66,7 +68,7 @@ func (r *Repository) FindBySlug(slug string) (*Organization, error) {
 // List returns all organizations for the given user.
 func (r *Repository) List(userID string) ([]Organization, error) {
 	rows, err := r.db.Query(
-		`SELECT o.id, o.name, o.slug, o.created_at, o.updated_at
+		`SELECT o.id, o.name, o.slug, o.owner_user_id, o.created_at, o.updated_at
 		 FROM organizations o
 		 JOIN organization_members om ON om.organization_id = o.id
 		 WHERE om.user_id = ?
@@ -80,7 +82,7 @@ func (r *Repository) List(userID string) ([]Organization, error) {
 	var orgs []Organization
 	for rows.Next() {
 		var org Organization
-		if err := rows.Scan(&org.ID, &org.Name, &org.Slug, &org.CreatedAt, &org.UpdatedAt); err != nil {
+		if err := rows.Scan(&org.ID, &org.Name, &org.Slug, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("org: list scan: %w", err)
 		}
 		orgs = append(orgs, org)

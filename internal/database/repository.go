@@ -6,6 +6,11 @@ import (
 )
 
 // Repository handles database-management records.
+//
+// Note: the schema stores password/connection_string in *_encrypted columns.
+// Encryption/decryption is the responsibility of the service layer (see
+// internal/database/service.go). The repository persists whatever it is given
+// without inspecting plaintext vs ciphertext.
 type Repository struct {
 	db *sql.DB
 }
@@ -15,6 +20,10 @@ func NewRepository(db *sql.DB) *Repository {
 	return &Repository{db: db}
 }
 
+const instanceColumns = `id, owner_user_id, name, engine, version, host, port, username,
+	password_encrypted, database_name, status, connection_string_encrypted,
+	created_at, updated_at`
+
 func (r *Repository) createForUser(ownerUserID string, inst *Instance) (*Instance, error) {
 	if inst.ID == "" {
 		return nil, fmt.Errorf("database: create instance: missing id")
@@ -22,12 +31,17 @@ func (r *Repository) createForUser(ownerUserID string, inst *Instance) (*Instanc
 	created := &Instance{}
 	err := r.db.QueryRow(
 		`INSERT INTO database_instances (
-			id, owner_user_id, name, engine, version, host, port, username, password, database_name, status, connection_string, created_at, updated_at
+			id, owner_user_id, name, engine, version, host, port, username,
+			password_encrypted, database_name, status, connection_string_encrypted,
+			created_at, updated_at
 		) VALUES (
-			?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now')
+			?, ?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?,
+			datetime('now'), datetime('now')
 		)
-		RETURNING id, owner_user_id, name, engine, version, host, port, username, password, database_name, status, connection_string, created_at, updated_at`,
-		inst.ID, ownerUserID, inst.Name, inst.Engine, inst.Version, inst.Host, inst.Port, inst.Username, inst.Password, inst.DatabaseName, inst.Status, inst.ConnectionString,
+		RETURNING `+instanceColumns,
+		inst.ID, ownerUserID, inst.Name, inst.Engine, inst.Version, inst.Host, inst.Port, inst.Username,
+		inst.Password, inst.DatabaseName, inst.Status, inst.ConnectionString,
 	).Scan(
 		&created.ID, &created.OwnerUserID, &created.Name, &created.Engine, &created.Version, &created.Host, &created.Port,
 		&created.Username, &created.Password, &created.DatabaseName, &created.Status, &created.ConnectionString,
@@ -41,7 +55,7 @@ func (r *Repository) createForUser(ownerUserID string, inst *Instance) (*Instanc
 
 func (r *Repository) listForUser(ownerUserID string) ([]Instance, error) {
 	rows, err := r.db.Query(
-		`SELECT id, owner_user_id, name, engine, version, host, port, username, password, database_name, status, connection_string, created_at, updated_at
+		`SELECT `+instanceColumns+`
 		 FROM database_instances
 		 WHERE owner_user_id = ?
 		 ORDER BY created_at DESC`,
@@ -70,7 +84,7 @@ func (r *Repository) listForUser(ownerUserID string) ([]Instance, error) {
 func (r *Repository) findByIDForUser(ownerUserID, id string) (*Instance, error) {
 	inst := &Instance{}
 	err := r.db.QueryRow(
-		`SELECT id, owner_user_id, name, engine, version, host, port, username, password, database_name, status, connection_string, created_at, updated_at
+		`SELECT `+instanceColumns+`
 		 FROM database_instances
 		 WHERE id = ? AND owner_user_id = ?`,
 		id, ownerUserID,

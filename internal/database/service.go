@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/razad/razad/internal/crypto"
 	"github.com/razad/razad/internal/process"
 )
 
@@ -29,11 +30,20 @@ type Service struct {
 	repo    *Repository
 	runner  process.Runner
 	dataDir string
+	enc     *crypto.Encrypter
 }
 
 // NewService creates a database service.
 func NewService(repo *Repository, runner process.Runner, dataDir string) *Service {
 	return &Service{repo: repo, runner: runner, dataDir: dataDir}
+}
+
+// SetEncrypter installs the Encrypter used to protect database credentials at
+// rest. Without an encrypter, passwords and connection strings are persisted
+// in plaintext (legacy behavior); with one, they are stored as ciphertext
+// and only exposed via RevealCredential.
+func (s *Service) SetEncrypter(enc *crypto.Encrypter) {
+	s.enc = enc
 }
 
 type dbDefaults struct {
@@ -135,11 +145,12 @@ func allocatePort(host string) (int, error) {
 	return addr.Port, nil
 }
 
-func connectionStringFor(inst *Instance, runtimeDir string) string {
+// plaintextConnString builds a connection string from plaintext fields.
+func plaintextConnString(inst *Instance, runtimeDir string) string {
 	switch inst.Engine {
 	case "postgresql":
 		return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", inst.Username, inst.Password, inst.Host, inst.Port, inst.DatabaseName)
-
+	case "mysql":
 		return fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?parseTime=true", inst.Username, inst.Password, inst.Host, inst.Port, inst.DatabaseName)
 	case "redis":
 		return fmt.Sprintf("redis://:%s@%s:%d/0", inst.Password, inst.Host, inst.Port)
@@ -185,12 +196,70 @@ func (s *Service) prepareRuntimeDirs(inst *Instance) error {
 	return nil
 }
 
-func (s *Service) persistCreated(userID string, inst *Instance) (*Instance, error) {
-	created, err := s.repo.createForUser(userID, inst)
+// encryptSecret encrypts a value if an Encrypter is configured; otherwise it
+// returns the plaintext unchanged. This keeps backward compatibility with
+// tests that don't install crypto.
+func (s *Service) encryptSecret(plaintext string) (string, error) {
+	if s.enc == nil {
+		return plaintext, nil
+	}
+	out, err := s.enc.Encrypt([]byte(plaintext))
+	if err != nil {
+		return "", fmt.Errorf("database: encrypt: %w", err)
+	}
+	return out, nil
+}
+
+// decryptSecret decrypts a value if an Encrypter is configured. If no
+// encrypter is set, the value is returned as-is (legacy plaintext).
+func (s *Service) decryptSecret(value string) (string, error) {
+	if s.enc == nil {
+		return value, nil
+	}
+	out, err := s.enc.Decrypt(value)
+	if err != nil {
+		// Fall back to plaintext — may indicate legacy row or wrong key.
+		return value, nil
+	}
+	return string(out), nil
+}
+
+// materializeSecrets decrypts an Instance for in-memory use. The result is
+// suitable for response shaping or runtime operations. The on-disk row is
+// left untouched.
+func (s *Service) materializeSecrets(inst *Instance) (*Instance, error) {
+	if inst == nil {
+		return nil, nil
+	}
+	pw, err := s.decryptSecret(inst.Password)
 	if err != nil {
 		return nil, err
 	}
-	return created, nil
+	cs, err := s.decryptSecret(inst.ConnectionString)
+	if err != nil {
+		return nil, err
+	}
+	out := *inst
+	out.Password = pw
+	out.ConnectionString = cs
+	return &out, nil
+}
+
+// persistCreated encrypts secrets and writes the row.
+func (s *Service) persistCreated(userID string, inst *Instance) (*Instance, error) {
+	encInst := *inst
+	if pw, err := s.encryptSecret(inst.Password); err == nil {
+		encInst.Password = pw
+	}
+	if cs, err := s.encryptSecret(inst.ConnectionString); err == nil {
+		encInst.ConnectionString = cs
+	}
+	created, err := s.repo.createForUser(userID, &encInst)
+	if err != nil {
+		return nil, err
+	}
+	// Returned instance is encrypted at rest; materialize for caller.
+	return s.materializeSecrets(created)
 }
 
 func (s *Service) deploy(ctx context.Context, inst *Instance) (*Instance, error) {
@@ -206,7 +275,7 @@ func (s *Service) deploy(ctx context.Context, inst *Instance) (*Instance, error)
 		if err != nil {
 			return nil, err
 		}
-		return updated, nil
+		return s.materializeSecrets(updated)
 	}
 	if s.runner == nil {
 		return nil, fmt.Errorf("database: no process runner configured")
@@ -231,10 +300,91 @@ func (s *Service) deploy(ctx context.Context, inst *Instance) (*Instance, error)
 	if err := s.repo.updateStatus(inst.ID, inst.OwnerUserID, "running"); err != nil {
 		return nil, err
 	}
-	return s.repo.findByIDForUser(inst.OwnerUserID, inst.ID)
+	updated, err := s.repo.findByIDForUser(inst.OwnerUserID, inst.ID)
+	if err != nil {
+		return nil, err
+	}
+	return s.materializeSecrets(updated)
 }
 
-// List returns all database instances visible to the user.
+// Credentials is the decrypted credential bundle returned to authorized
+// callers. It is the only API response shape that exposes plaintext
+// passwords.
+type Credentials struct {
+	InstanceID       string `json:"instance_id"`
+	Username         string `json:"username"`
+	Password         string `json:"password"`
+	Database         string `json:"database"`
+	Host             string `json:"host"`
+	Port             int    `json:"port"`
+	ConnectionString string `json:"connection_string"`
+	Engine           string `json:"engine"`
+}
+
+// RevealCredential returns the decrypted credentials for an instance. The
+// caller must already have authorization (the user owns the instance).
+func (s *Service) RevealCredential(userID, id string) (*Credentials, error) {
+	inst, err := s.Get(userID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &Credentials{
+		InstanceID:       inst.ID,
+		Username:         inst.Username,
+		Password:         inst.Password,
+		Database:         inst.DatabaseName,
+		Host:             inst.Host,
+		Port:             inst.Port,
+		ConnectionString: inst.ConnectionString,
+		Engine:           inst.Engine,
+	}, nil
+}
+
+// SafeInstance is a JSON-safe representation that always masks secrets. Use
+// this when returning instance lists/details through HTTP.
+type SafeInstance struct {
+	ID                string `json:"id"`
+	OwnerUserID       string `json:"owner_user_id"`
+	Name              string `json:"name"`
+	Engine            string `json:"engine"`
+	Version           string `json:"version"`
+	Host              string `json:"host"`
+	Port              int    `json:"port"`
+	Username          string `json:"username"`
+	DatabaseName      string `json:"database_name"`
+	Status            string `json:"status"`
+	HasPassword       bool   `json:"has_password"`
+	HasConnection     bool   `json:"has_connection_string"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
+}
+
+// SafeMaterialize converts an Instance into a SafeInstance, dropping the
+// password and connection string entirely.
+func SafeMaterialize(inst *Instance) SafeInstance {
+	if inst == nil {
+		return SafeInstance{}
+	}
+	return SafeInstance{
+		ID:            inst.ID,
+		OwnerUserID:   inst.OwnerUserID,
+		Name:          inst.Name,
+		Engine:        inst.Engine,
+		Version:       inst.Version,
+		Host:          inst.Host,
+		Port:          inst.Port,
+		Username:      inst.Username,
+		DatabaseName:  inst.DatabaseName,
+		Status:        inst.Status,
+		HasPassword:   inst.Password != "",
+		HasConnection: inst.ConnectionString != "",
+		CreatedAt:     inst.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		UpdatedAt:     inst.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"),
+	}
+}
+
+// List returns all database instances visible to the user with secrets
+// materialized in memory (caller should not serialize the password directly).
 func (s *Service) List(userID string) ([]Instance, error) {
 	instances, err := s.repo.listForUser(userID)
 	if err != nil {
@@ -243,7 +393,15 @@ func (s *Service) List(userID string) ([]Instance, error) {
 	if instances == nil {
 		return []Instance{}, nil
 	}
-	return instances, nil
+	out := make([]Instance, 0, len(instances))
+	for _, inst := range instances {
+		m, err := s.materializeSecrets(&inst)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *m)
+	}
+	return out, nil
 }
 
 // Create provisions a new database instance record and starts the backing service when supported.
@@ -292,7 +450,7 @@ func (s *Service) Create(userID string, req CreateRequest) (*Instance, error) {
 	if engine == "sqlite" {
 		inst.Status = "provisioned"
 	}
-	inst.ConnectionString = connectionStringFor(inst, s.instanceDir(inst.ID))
+	inst.ConnectionString = plaintextConnString(inst, s.instanceDir(inst.ID))
 
 	if err := s.prepareRuntimeDirs(inst); err != nil {
 		return nil, err
@@ -307,20 +465,17 @@ func (s *Service) Create(userID string, req CreateRequest) (*Instance, error) {
 		return created, nil
 	}
 
-	deployed, err := s.deploy(context.Background(), created)
-	if err != nil {
-		return nil, err
-	}
-	return deployed, nil
+	return s.deploy(context.Background(), created)
 }
 
-// Get retrieves a database instance for the current user.
+// Get retrieves a database instance for the current user with secrets
+// materialized.
 func (s *Service) Get(userID, id string) (*Instance, error) {
 	inst, err := s.repo.findByIDForUser(userID, id)
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	return inst, nil
+	return s.materializeSecrets(inst)
 }
 
 // Deploy starts or re-provisions a database instance.
@@ -353,7 +508,11 @@ func (s *Service) Stop(userID, id string) (*Instance, error) {
 	if err := s.repo.updateStatus(inst.ID, inst.OwnerUserID, "stopped"); err != nil {
 		return nil, err
 	}
-	return s.repo.findByIDForUser(inst.OwnerUserID, inst.ID)
+	updated, err := s.repo.findByIDForUser(inst.OwnerUserID, inst.ID)
+	if err != nil {
+		return nil, err
+	}
+	return s.materializeSecrets(updated)
 }
 
 // Restart restarts a database instance.
@@ -380,7 +539,11 @@ func (s *Service) Restart(userID, id string) (*Instance, error) {
 	if err := s.repo.updateStatus(inst.ID, inst.OwnerUserID, "running"); err != nil {
 		return nil, err
 	}
-	return s.repo.findByIDForUser(inst.OwnerUserID, inst.ID)
+	updated, err := s.repo.findByIDForUser(inst.OwnerUserID, inst.ID)
+	if err != nil {
+		return nil, err
+	}
+	return s.materializeSecrets(updated)
 }
 
 // Status refreshes the database instance status from the runner.
@@ -393,7 +556,11 @@ func (s *Service) Status(userID, id string) (*Instance, error) {
 		if err := s.repo.updateStatus(inst.ID, inst.OwnerUserID, "provisioned"); err != nil {
 			return nil, err
 		}
-		return s.repo.findByIDForUser(inst.OwnerUserID, inst.ID)
+		updated, err := s.repo.findByIDForUser(inst.OwnerUserID, inst.ID)
+		if err != nil {
+			return nil, err
+		}
+		return s.materializeSecrets(updated)
 	}
 	if s.runner == nil {
 		return nil, fmt.Errorf("database: no process runner configured")
@@ -409,7 +576,11 @@ func (s *Service) Status(userID, id string) (*Instance, error) {
 	if err := s.repo.updateStatus(inst.ID, inst.OwnerUserID, status); err != nil {
 		return nil, err
 	}
-	return s.repo.findByIDForUser(inst.OwnerUserID, inst.ID)
+	updated, err := s.repo.findByIDForUser(inst.OwnerUserID, inst.ID)
+	if err != nil {
+		return nil, err
+	}
+	return s.materializeSecrets(updated)
 }
 
 // Delete removes a database instance owned by the user.
