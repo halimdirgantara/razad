@@ -24,12 +24,14 @@
 
 	const EVENTS = [
 		{ value: 'job_failed', label: 'Background job fails' },
-		{ value: 'deploy_failed', label: 'A deployment fails' }
+		{ value: 'deploy_failed', label: 'A deployment fails' },
+		{ value: 'disk_warning', label: 'Disk usage crosses a threshold' }
 	];
 
 	const EVENT_LABEL: Record<string, string> = {
 		job_failed: 'job failed',
-		deploy_failed: 'deploy failed'
+		deploy_failed: 'deploy failed',
+		disk_warning: 'disk warning'
 	};
 
 	let daftar = $state<Channel[]>([]);

@@ -15,6 +15,21 @@
 		error?: string;
 	};
 
+	type DiskUsage = {
+		path: string;
+		level: 'ok' | 'warn' | 'crit';
+		percent: number;
+		warn_percent: number;
+		crit_percent: number;
+		total_bytes: number;
+		used_bytes: number;
+		free_bytes: number;
+		data_dir_bytes: number;
+		backups_bytes: number;
+		database_bytes: number;
+		checked_at: string;
+	};
+
 	const KINDS: Record<string, string> = {
 		database: 'Database',
 		data: 'Data directory'
@@ -26,6 +41,7 @@
 	let sukses = $state('');
 	let sedangBuat = $state(false);
 	let kindBaru = $state('database');
+	let kapasitas = $state<DiskUsage | null>(null);
 	let sibukId = $state('');
 
 	function ukuran(bytes: number) {
@@ -63,6 +79,21 @@
 		}
 	}
 
+	const LEVEL_LABEL: Record<string, string> = {
+		ok: 'Sehat',
+		warn: 'Hampir penuh',
+		crit: 'Kritis'
+	};
+
+	async function muatKapasitas() {
+		try {
+			const res = await api.get<DiskUsage>('/system/disk');
+			if (res.data) kapasitas = res.data;
+		} catch {
+			kapasitas = null;
+		}
+	}
+
 	async function buatBackup() {
 		sedangBuat = true;
 		error = '';
@@ -75,6 +106,7 @@
 			}
 			sukses = `${res.data.filename} dibuat (${ukuran(res.data.size_bytes)}).`;
 			await muat();
+			await muatKapasitas();
 		} finally {
 			sedangBuat = false;
 		}
@@ -119,7 +151,10 @@
 		}
 	}
 
-	onMount(muat);
+	onMount(() => {
+		muat();
+		muatKapasitas();
+	});
 </script>
 
 <svelte:head>
@@ -132,6 +167,46 @@
 	writing. A data backup packs the whole data directory with a fresh database snapshot inside it.
 	The newest seven are kept; older ones are removed automatically.
 </p>
+
+{#if kapasitas}
+	<Card title="Kapasitas disk">
+		<div class="disk">
+			<div class="disk-angka">
+				<span class="persen" class:warning={kapasitas.level === 'warn'} class:kritis={kapasitas.level === 'crit'}>
+					{kapasitas.percent.toFixed(1)}%
+				</span>
+				<span class="badge" class:warning={kapasitas.level === 'warn'} class:kritis={kapasitas.level === 'crit'}>
+					{LEVEL_LABEL[kapasitas.level]}
+				</span>
+			</div>
+			<div class="bar" role="img" aria-label={`Disk ${kapasitas.percent}% terpakai`}>
+				<div
+					class="isi"
+					class:warning={kapasitas.level === 'warn'}
+					class:kritis={kapasitas.level === 'crit'}
+					style={`width: ${Math.min(kapasitas.percent, 100)}%`}
+				></div>
+			</div>
+			<p class="text-muted meta">
+				{ukuran(kapasitas.used_bytes)} terpakai, {ukuran(kapasitas.free_bytes)} bebas dari
+				{ukuran(kapasitas.total_bytes)} · peringatan {kapasitas.warn_percent}%, kritis
+				{kapasitas.crit_percent}%
+			</p>
+			<div class="rincian text-muted meta">
+				<span>database {ukuran(kapasitas.database_bytes)}</span>
+				<span>arsip {ukuran(kapasitas.backups_bytes)}</span>
+				<span>direktori data {ukuran(kapasitas.data_dir_bytes)}</span>
+			</div>
+			{#if kapasitas.level !== 'ok'}
+				<p class="saran">
+					{kapasitas.level === 'crit'
+						? 'Ruang hampir habis. Hapus arsip lama atau pindahkan direktori data ke volume yang lebih besar.'
+						: 'Ruang mulai menipis. Backup harian tetap berjalan, tetapi sebaiknya siapkan ruang tambahan.'}
+				</p>
+			{/if}
+		</div>
+	</Card>
+{/if}
 
 {#if error}
 	<div class="banner error">{error}</div>
@@ -215,6 +290,60 @@
 	.lead {
 		max-width: 72ch;
 		margin-bottom: var(--space-4);
+	}
+	.disk {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+	.disk-angka {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-3);
+	}
+	.persen {
+		font-size: 2rem;
+		font-weight: var(--font-weight-medium);
+		line-height: 1;
+	}
+	.persen.warning {
+		color: var(--warning, #d29922);
+	}
+	.persen.kritis {
+		color: var(--danger);
+	}
+	.bar {
+		height: 0.5rem;
+		border-radius: 999px;
+		background: var(--surface-3);
+		overflow: hidden;
+	}
+	.bar .isi {
+		height: 100%;
+		background: var(--success, #2ea043);
+	}
+	.bar .isi.warning {
+		background: var(--warning, #d29922);
+	}
+	.bar .isi.kritis {
+		background: var(--danger);
+	}
+	.badge.warning {
+		color: var(--warning, #d29922);
+		background: color-mix(in srgb, var(--warning, #d29922) 16%, transparent);
+	}
+	.badge.kritis {
+		color: var(--danger);
+		background: color-mix(in srgb, var(--danger) 16%, transparent);
+	}
+	.rincian {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3);
+	}
+	.saran {
+		margin-top: var(--space-2);
+		font-size: var(--font-size-sm);
 	}
 	.banner {
 		padding: var(--space-2) var(--space-3);
