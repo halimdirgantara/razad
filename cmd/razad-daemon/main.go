@@ -27,6 +27,7 @@ import (
 	"github.com/razad/razad/internal/deployments"
 	"github.com/razad/razad/internal/domains"
 	"github.com/razad/razad/internal/install"
+	"github.com/razad/razad/internal/job"
 	"github.com/razad/razad/internal/observability"
 	"github.com/razad/razad/internal/org"
 	"github.com/razad/razad/internal/process"
@@ -183,6 +184,46 @@ func main() {
 	deploymentSvc.SetAuditor(auditSvc)
 	deploymentHandler := deployments.NewHandler(deploymentSvc)
 
+	// --- Jobs ---
+	jobRepo := job.NewRepository(db)
+	jobSvc := job.NewService(jobRepo)
+	if err := jobSvc.Register("log_retention", job.RetentionHandler(filepath.Join(cfg.DataDir, "logs"), 14*24*time.Hour)); err != nil {
+		slog.Error("register job handler", "kind", "log_retention", "error", err)
+		os.Exit(1)
+	}
+	if err := jobSvc.Register("certificate_check", job.CertificateCheckHandler(func() ([]job.CertExpiry, error) {
+		certs, err := sslSvc.List()
+		if err != nil {
+			return nil, err
+		}
+		out := make([]job.CertExpiry, 0, len(certs))
+		for _, c := range certs {
+			out = append(out, job.CertExpiry{
+				CommonName: c.CommonName,
+				Status:     c.Status,
+				ExpiresAt:  c.ExpiresAt,
+			})
+		}
+		return out, nil
+	}, 30*24*time.Hour)); err != nil {
+		slog.Error("register job handler", "kind", "certificate_check", "error", err)
+		os.Exit(1)
+	}
+	jobHandler := job.NewHandler(jobSvc)
+	// Defaults are created once; a fresh install gets both without setup.
+	for _, bawaan := range []struct {
+		nama  string
+		kind  string
+		detik int
+	}{
+		{"Retensi log", "log_retention", 24 * 3600},
+		{"Pemeriksaan sertifikat", "certificate_check", 24 * 3600},
+	} {
+		if _, err := jobSvc.EnsureDefault(bawaan.nama, bawaan.kind, bawaan.detik); err != nil {
+			slog.Warn("default job not created", "kind", bawaan.kind, "error", err)
+		}
+	}
+
 	// --- Seed admin ---
 	seedAdminIfNeeded(authSvc)
 
@@ -328,6 +369,19 @@ func main() {
 	// --- Audit ---
 	protected.HandleFunc("/api/v1/audit/events", auditHandler.ListEvents)
 
+	// --- Job Routes ---
+	protected.Handle("/api/v1/jobs", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			jobHandler.List(w, r)
+		case http.MethodPost:
+			jobHandler.Create(w, r)
+		default:
+			api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+	}))
+	protected.Handle("/api/v1/jobs/", http.HandlerFunc(jobHandler.Item))
+
 	// --- Deployment Routes ---
 	protected.HandleFunc("/api/v1/deployments", deploymentHandler.List)
 	protected.Handle("/api/v1/deployments/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -399,6 +453,11 @@ func main() {
 	done := make(chan os.Signal, 1)
 	signal.Notify(done, os.Interrupt, syscall.SIGTERM)
 
+	// Background jobs tick independently of HTTP traffic.
+	jobCtx, stopJobs := context.WithCancel(context.Background())
+	scheduler := job.NewScheduler(jobSvc, 30*time.Second, slog.Default())
+	scheduler.Start(jobCtx)
+
 	go func() {
 		slog.Info("listening", "addr", addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -409,6 +468,9 @@ func main() {
 
 	<-done
 	slog.Info("shutting down gracefully...")
+
+	stopJobs()
+	scheduler.Stop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

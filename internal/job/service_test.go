@@ -1,0 +1,261 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeStore keeps jobs in memory so the tests do not need SQLite.
+type fakeStore struct {
+	jobs  []Job
+	runs  []Run
+	n     int
+	seq   int
+	marks int
+}
+
+func (f *fakeStore) Create(name, kind string, intervalSeconds int, nextRun time.Time) (*Job, error) {
+	f.seq++
+	j := Job{
+		ID:              "job-" + string(rune('a'+f.seq-1)),
+		Name:            name,
+		Kind:            kind,
+		IntervalSeconds: intervalSeconds,
+		Enabled:         true,
+		NextRunAt:       nextRun,
+		CreatedAt:       time.Now(),
+	}
+	f.jobs = append(f.jobs, j)
+	return &j, nil
+}
+
+func (f *fakeStore) List() ([]Job, error) { return f.jobs, nil }
+
+func (f *fakeStore) FindByID(id string) (*Job, error) {
+	for i := range f.jobs {
+		if f.jobs[i].ID == id {
+			j := f.jobs[i]
+			return &j, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (f *fakeStore) FindByKind(kind string) (*Job, error) {
+	for i := range f.jobs {
+		if f.jobs[i].Kind == kind {
+			j := f.jobs[i]
+			return &j, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (f *fakeStore) Due(now time.Time) ([]Job, error) {
+	var out []Job
+	for _, j := range f.jobs {
+		if j.Enabled && !j.NextRunAt.After(now) {
+			out = append(out, j)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) MarkRan(id string, lastRun, nextRun time.Time) error {
+	f.marks++
+	for i := range f.jobs {
+		if f.jobs[i].ID == id {
+			t := lastRun
+			f.jobs[i].LastRunAt = &t
+			f.jobs[i].NextRunAt = nextRun
+		}
+	}
+	return nil
+}
+
+func (f *fakeStore) SetEnabled(id string, enabled bool) error {
+	for i := range f.jobs {
+		if f.jobs[i].ID == id {
+			f.jobs[i].Enabled = enabled
+		}
+	}
+	return nil
+}
+
+func (f *fakeStore) Delete(id string) error { return nil }
+
+func (f *fakeStore) StartRun(jobID string) (*Run, error) {
+	f.n++
+	r := Run{ID: "run-" + string(rune('0'+f.n)), JobID: jobID, Status: "running", StartedAt: time.Now()}
+	f.runs = append(f.runs, r)
+	return &r, nil
+}
+
+func (f *fakeStore) FinishRun(runID, status, output, errMsg string) error {
+	for i := range f.runs {
+		if f.runs[i].ID == runID {
+			f.runs[i].Status = status
+			f.runs[i].Output = output
+			f.runs[i].Error = errMsg
+		}
+	}
+	return nil
+}
+
+func (f *fakeStore) ListRuns(jobID string, limit int) ([]Run, error) {
+	var out []Run
+	for _, r := range f.runs {
+		if r.JobID == jobID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func storeDenganJob(t *testing.T, kind string, nextRun time.Time) (*Service, *fakeStore, Job) {
+	t.Helper()
+	store := &fakeStore{}
+	svc := NewService(store)
+	if err := svc.Register(kind, func(ctx context.Context) (string, error) {
+		return "selesai", nil
+	}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	j, err := store.Create("uji", kind, 300, nextRun)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	return svc, store, *j
+}
+
+func TestCreateMenolakKindTakDikenal(t *testing.T) {
+	svc := NewService(&fakeStore{})
+	if _, err := svc.Create("uji", "tidak-ada", 300); err == nil {
+		t.Fatal("mau error untuk kind tanpa handler")
+	}
+}
+
+func TestCreateMenolakIntervalPendek(t *testing.T) {
+	svc := NewService(&fakeStore{})
+	_ = svc.Register("uji", func(ctx context.Context) (string, error) { return "", nil })
+	if _, err := svc.Create("uji", "uji", 5); err == nil {
+		t.Fatal("mau error untuk interval di bawah batas")
+	}
+}
+
+func TestRunDueHanyaJobJatuhTempo(t *testing.T) {
+	svc, store, _ := storeDenganJob(t, "uji", time.Now().Add(-time.Minute))
+
+	n, err := svc.RunDue(context.Background())
+	if err != nil {
+		t.Fatalf("run due: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("job dijalankan: %d, mau 1", n)
+	}
+	if len(store.runs) != 1 || store.runs[0].Status != "success" {
+		t.Fatalf("run tidak tercatat sukses: %+v", store.runs)
+	}
+	if store.runs[0].Output != "selesai" {
+		t.Errorf("output: %q", store.runs[0].Output)
+	}
+	if store.marks != 1 {
+		t.Errorf("MarkRan dipanggil %d kali, mau 1", store.marks)
+	}
+	if !store.jobs[0].NextRunAt.After(time.Now()) {
+		t.Errorf("next run tidak maju: %v", store.jobs[0].NextRunAt)
+	}
+}
+
+func TestRunDueMelewatiJobBelumJatuhTempo(t *testing.T) {
+	svc, store, _ := storeDenganJob(t, "uji", time.Now().Add(time.Hour))
+
+	n, err := svc.RunDue(context.Background())
+	if err != nil {
+		t.Fatalf("run due: %v", err)
+	}
+	if n != 0 || len(store.runs) != 0 {
+		t.Errorf("tidak boleh ada run: n=%d runs=%d", n, len(store.runs))
+	}
+}
+
+func TestRunDueMencatatKegagalanDanLanjut(t *testing.T) {
+	store := &fakeStore{}
+	svc := NewService(store)
+	if err := svc.Register("gagal", func(ctx context.Context) (string, error) {
+		return "setengah jalan", errors.New("meledak")
+	}); err != nil {
+		t.Fatalf("register gagal: %v", err)
+	}
+	_ = svc.Register("lancar", func(ctx context.Context) (string, error) { return "oke", nil })
+
+	if _, err := store.Create("job gagal", "gagal", 300, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := store.Create("job lancar", "lancar", 300, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	n, err := svc.RunDue(context.Background())
+	if err != nil {
+		t.Fatalf("run due: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("job sukses: %d, mau 1", n)
+	}
+	if len(store.runs) != 2 {
+		t.Fatalf("run tercatat: %d, mau 2", len(store.runs))
+	}
+	var gagal bool
+	for _, r := range store.runs {
+		if r.Status == "failed" {
+			gagal = true
+			if !strings.Contains(r.Error, "meledak") {
+				t.Errorf("pesan error: %q", r.Error)
+			}
+			if r.Output != "setengah jalan" {
+				t.Errorf("output job gagal harus disimpan: %q", r.Output)
+			}
+		}
+	}
+	if !gagal {
+		t.Error("kegagalan tidak tercatat")
+	}
+}
+
+func TestRunNowMengabaikanJadwal(t *testing.T) {
+	svc, store, j := storeDenganJob(t, "uji", time.Now().Add(time.Hour))
+
+	run, err := svc.RunNow(context.Background(), j.ID)
+	if err != nil {
+		t.Fatalf("run now: %v", err)
+	}
+	if run.Status != "success" {
+		t.Errorf("status: %s", run.Status)
+	}
+	if len(store.runs) != 1 {
+		t.Errorf("run: %d, mau 1", len(store.runs))
+	}
+}
+
+func TestEnsureDefaultIdempoten(t *testing.T) {
+	svc, store, _ := storeDenganJob(t, "retensi", time.Now().Add(time.Hour))
+
+	pertama, err := svc.EnsureDefault("Retensi", "retensi", 3600)
+	if err != nil {
+		t.Fatalf("ensure 1: %v", err)
+	}
+	kedua, err := svc.EnsureDefault("Retensi", "retensi", 3600)
+	if err != nil {
+		t.Fatalf("ensure 2: %v", err)
+	}
+	if pertama.ID != kedua.ID {
+		t.Errorf("job ganda dibuat: %s vs %s", pertama.ID, kedua.ID)
+	}
+	if len(store.jobs) != 1 {
+		t.Errorf("jumlah job: %d, mau 1", len(store.jobs))
+	}
+}

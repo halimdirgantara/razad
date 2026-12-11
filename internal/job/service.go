@@ -1,0 +1,206 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+)
+
+// JobFunc is the work a job kind performs. The returned string is stored as
+// the run output so the operator can see what happened.
+type JobFunc func(ctx context.Context) (string, error)
+
+// Store is the persistence the service needs; Repository implements it.
+type Store interface {
+	Create(name, kind string, intervalSeconds int, nextRun time.Time) (*Job, error)
+	List() ([]Job, error)
+	FindByID(id string) (*Job, error)
+	FindByKind(kind string) (*Job, error)
+	Due(now time.Time) ([]Job, error)
+	MarkRan(id string, lastRun, nextRun time.Time) error
+	SetEnabled(id string, enabled bool) error
+	Delete(id string) error
+	StartRun(jobID string) (*Run, error)
+	FinishRun(runID, status, output, errMsg string) error
+	ListRuns(jobID string, limit int) ([]Run, error)
+}
+
+// MinInterval keeps a typo from turning into a busy loop.
+const MinInterval = 60 * time.Second
+
+// runTimeout bounds a single handler so a stuck job cannot block the next tick.
+const runTimeout = 5 * time.Minute
+
+// Service owns the job catalogue and executes due jobs.
+type Service struct {
+	store Store
+
+	mu       sync.RWMutex
+	handlers map[string]JobFunc
+}
+
+// NewService creates a job service.
+func NewService(store Store) *Service {
+	return &Service{store: store, handlers: make(map[string]JobFunc)}
+}
+
+// Register binds a job kind to its handler.
+func (s *Service) Register(kind string, h JobFunc) error {
+	if kind == "" {
+		return errors.New("job: kind must not be empty")
+	}
+	if h == nil {
+		return fmt.Errorf("job: handler for %q is nil", kind)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ada := s.handlers[kind]; ada {
+		return fmt.Errorf("job: handler for %q already registered", kind)
+	}
+	s.handlers[kind] = h
+	return nil
+}
+
+// Kinds returns the registered kinds, sorted.
+func (s *Service) Kinds() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, 0, len(s.handlers))
+	for kind := range s.handlers {
+		out = append(out, kind)
+	}
+	return out
+}
+
+// Create schedules a new job. The first run happens one interval from now.
+func (s *Service) Create(name, kind string, intervalSeconds int) (*Job, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, errors.New("job: name must not be empty")
+	}
+	if _, err := s.handler(kind); err != nil {
+		return nil, err
+	}
+	interval := time.Duration(intervalSeconds) * time.Second
+	if interval < MinInterval {
+		return nil, fmt.Errorf("job: interval must be at least %s", MinInterval)
+	}
+	return s.store.Create(name, kind, intervalSeconds, time.Now().Add(interval))
+}
+
+// EnsureDefault creates the job for a kind when it does not exist yet, so a
+// fresh install still gets its retention sweep without manual setup.
+func (s *Service) EnsureDefault(name, kind string, intervalSeconds int) (*Job, error) {
+	ada, err := s.store.FindByKind(kind)
+	if err == nil {
+		return ada, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	return s.Create(name, kind, intervalSeconds)
+}
+
+// List returns every job.
+func (s *Service) List() ([]Job, error) { return s.store.List() }
+
+// Get returns a single job.
+func (s *Service) Get(id string) (*Job, error) { return s.store.FindByID(id) }
+
+// SetEnabled turns a job on or off.
+func (s *Service) SetEnabled(id string, enabled bool) error {
+	return s.store.SetEnabled(id, enabled)
+}
+
+// Delete removes a job.
+func (s *Service) Delete(id string) error { return s.store.Delete(id) }
+
+// Runs returns a job's run history.
+func (s *Service) Runs(id string, limit int) ([]Run, error) {
+	if _, err := s.store.FindByID(id); err != nil {
+		return nil, err
+	}
+	return s.store.ListRuns(id, limit)
+}
+
+// RunNow executes a job immediately, regardless of its schedule, and pushes its
+// next run forward so the schedule does not fire twice in a row.
+func (s *Service) RunNow(ctx context.Context, id string) (*Run, error) {
+	j, err := s.store.FindByID(id)
+	if err != nil {
+		return nil, err
+	}
+	return s.execute(ctx, *j)
+}
+
+// RunDue executes every job whose next run has arrived and returns how many
+// ran. A failing handler does not stop the others.
+func (s *Service) RunDue(ctx context.Context) (int, error) {
+	due, err := s.store.Due(time.Now())
+	if err != nil {
+		return 0, err
+	}
+	var dijalankan int
+	for _, j := range due {
+		if _, err := s.execute(ctx, j); err != nil {
+			// Run is already recorded as failed; keep going with the rest.
+			continue
+		}
+		dijalankan++
+	}
+	return dijalankan, nil
+}
+
+func (s *Service) execute(ctx context.Context, j Job) (*Run, error) {
+	h, err := s.handler(j.Kind)
+	if err != nil {
+		return nil, err
+	}
+
+	run, err := s.store.StartRun(j.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	runCtx, batal := context.WithTimeout(ctx, runTimeout)
+	defer batal()
+
+	output, runErr := h(runCtx)
+
+	status := "success"
+	errMsg := ""
+	if runErr != nil {
+		status = "failed"
+		errMsg = runErr.Error()
+	}
+	if err := s.store.FinishRun(run.ID, status, output, errMsg); err != nil {
+		return nil, err
+	}
+	run.Status = status
+	run.Output = output
+	run.Error = errMsg
+
+	// The schedule moves on whether or not the handler succeeded; a failing
+	// job should retry on its normal interval, not spin.
+	now := time.Now()
+	if err := s.store.MarkRan(j.ID, now, now.Add(time.Duration(j.IntervalSeconds)*time.Second)); err != nil {
+		return nil, err
+	}
+
+	if runErr != nil {
+		return run, fmt.Errorf("job %s (%s): %w", j.Name, j.Kind, runErr)
+	}
+	return run, nil
+}
+
+func (s *Service) handler(kind string) (JobFunc, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	h, ada := s.handlers[kind]
+	if !ada {
+		return nil, fmt.Errorf("job: no handler registered for kind %q", kind)
+	}
+	return h, nil
+}

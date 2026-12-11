@@ -17,6 +17,8 @@ All notable changes to Razad will be documented in this file.
 - Project CRUD scoped to an organization (`internal/projects`) with `/api/v1/projects` routes.
 - Installer package (`internal/install`) that renders a systemd unit, plus `scripts/install.sh` for a first-run setup.
 - SSL certificate tracking: `internal/ssl` now persists certificates and drives issue/renew instead of returning stubs, with `/api/v1/ssl/*` routes wired in the daemon.
+- Background job scheduler (`internal/job`, migration `0004_jobs`): jobs and runs are persisted, a ticker executes what is due, and each run stores its output and error. `/api/v1/jobs` lists and creates jobs, `PATCH /api/v1/jobs/{id}` toggles one, `POST /api/v1/jobs/{id}/run` runs it now, and `GET /api/v1/jobs/{id}/runs` returns the history.
+- Two built-in job kinds: `log_retention` deletes log files older than 14 days under the data directory and reports what it freed, and `certificate_check` lists certificates expiring within 30 days. Both are created on first boot if they do not exist yet.
 
 ### Changed
 - The active organization is resolved per request: `X-Org-Id` when the user is a member, otherwise the user's first organization. Before this, project and domain handlers always answered `missing_org` because nothing populated the request context.
