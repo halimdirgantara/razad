@@ -59,6 +59,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	j, err := h.svc.Create(req.Name, req.Kind, req.IntervalSeconds)
 	if err != nil {
+		if errors.Is(err, ErrDuplicateKind) {
+			api.WriteError(w, http.StatusConflict, "job_exists", err.Error())
+			return
+		}
 		api.WriteError(w, http.StatusBadRequest, "create_failed", err.Error())
 		return
 	}
@@ -142,6 +146,10 @@ func (h *Handler) tulisHasil(w http.ResponseWriter, j *Job, err error) {
 }
 
 func (h *Handler) tulisError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrDuplicateKind) {
+		api.WriteError(w, http.StatusConflict, "job_exists", err.Error())
+		return
+	}
 	if errors.Is(err, ErrNotFound) {
 		api.WriteError(w, http.StatusNotFound, "not_found", "job not found")
 		return

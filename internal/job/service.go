@@ -83,6 +83,11 @@ func (s *Service) Create(name, kind string, intervalSeconds int) (*Job, error) {
 	if _, err := s.handler(kind); err != nil {
 		return nil, err
 	}
+	if _, err := s.store.FindByKind(kind); err == nil {
+		return nil, ErrDuplicateKind
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
 	interval := time.Duration(intervalSeconds) * time.Second
 	if interval < MinInterval {
 		return nil, fmt.Errorf("job: interval must be at least %s", MinInterval)

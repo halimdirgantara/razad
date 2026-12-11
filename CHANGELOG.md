@@ -19,8 +19,11 @@ All notable changes to Razad will be documented in this file.
 - SSL certificate tracking: `internal/ssl` now persists certificates and drives issue/renew instead of returning stubs, with `/api/v1/ssl/*` routes wired in the daemon.
 - Background job scheduler (`internal/job`, migration `0004_jobs`): jobs and runs are persisted, a ticker executes what is due, and each run stores its output and error. `/api/v1/jobs` lists and creates jobs, `PATCH /api/v1/jobs/{id}` toggles one, `POST /api/v1/jobs/{id}/run` runs it now, and `GET /api/v1/jobs/{id}/runs` returns the history.
 - Two built-in job kinds: `log_retention` deletes log files older than 14 days under the data directory and reports what it freed, and `certificate_check` lists certificates expiring within 30 days. Both are created on first boot if they do not exist yet.
+- A `Jobs` page in the panel: each job shows its kind, interval, state, last and next run, with run-now, pause/resume, delete, and an expandable run history. The create form only offers kinds that do not have a schedule yet, because the daemon keeps one schedule per kind.
 
 ### Changed
+- Scheduling a second job for a kind that already has one now answers `409 job_exists` instead of failing on the database's unique index, and the panel hides such kinds from the form.
+- The panel's API client supports `PATCH` and treats an empty `204` response as success instead of throwing on `.json()`.
 - The active organization is resolved per request: `X-Org-Id` when the user is a member, otherwise the user's first organization. Before this, project and domain handlers always answered `missing_org` because nothing populated the request context.
 - Database instances store passwords and connection strings in `*_encrypted` columns; encryption and decryption happen in the service layer, so plaintext credentials no longer sit in the table.
 - Rollback now only considers deployments older than the one being rolled back; the previous adapter could pick a newer successful deployment when the reference was not the latest.

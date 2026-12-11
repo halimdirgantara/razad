@@ -18,6 +18,7 @@
 		{ href: '/logs', label: 'Logs', icon: '☰' },
 		{ href: '/events', label: 'Events', icon: '⚡' },
 		{ href: '/audit', label: 'Audit', icon: '◷' },
+		{ href: '/jobs', label: 'Jobs', icon: '⏱' },
 		{ href: '/ai', label: 'Razad AI', icon: '◆' },
 		{ href: '/policies', label: 'Policies', icon: '⊡' },
 		{ href: '/settings', label: 'Settings', icon: '⚙' },
@@ -27,8 +28,8 @@
 		{ name: 'Overview', items: [navItems[0]] },
 		{ name: 'Infrastructure', items: navItems.slice(1, 6) },
 		{ name: 'Observability', items: navItems.slice(6, 9) },
-		{ name: 'Automation', items: [navItems[9], navItems[10]] },
-		{ name: 'System', items: [navItems[11]] },
+		{ name: 'Automation', items: navItems.slice(9, 12) },
+		{ name: 'System', items: [navItems[12]] },
 	];
 </script>
 

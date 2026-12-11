@@ -32,10 +32,10 @@ async function request<T>(
 			body: body ? JSON.stringify(body) : undefined
 		});
 
-		const json = await res.json();
+		const json = res.status === 204 ? null : await res.json();
 
 		if (!res.ok) {
-			return { error: json.error ?? { code: 'unknown', message: res.statusText } };
+			return { error: json?.error ?? { code: 'unknown', message: res.statusText } };
 		}
 
 		return { data: json };
@@ -53,5 +53,6 @@ export const api = {
 	get: <T>(path: string) => request<T>('GET', path),
 	post: <T>(path: string, body?: Record<string, unknown>) => request<T>('POST', path, body),
 	put: <T>(path: string, body?: Record<string, unknown>) => request<T>('PUT', path, body),
+	patch: <T>(path: string, body?: Record<string, unknown>) => request<T>('PATCH', path, body),
 	delete: <T>(path: string) => request<T>('DELETE', path)
 };

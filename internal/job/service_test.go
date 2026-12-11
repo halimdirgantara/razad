@@ -259,3 +259,11 @@ func TestEnsureDefaultIdempoten(t *testing.T) {
 		t.Errorf("jumlah job: %d, mau 1", len(store.jobs))
 	}
 }
+
+func TestCreateMenolakKindGanda(t *testing.T) {
+	svc, _, _ := storeDenganJob(t, "retensi", time.Now().Add(time.Hour))
+
+	if _, err := svc.Create("Retensi lain", "retensi", 3600); !errors.Is(err, ErrDuplicateKind) {
+		t.Fatalf("mau ErrDuplicateKind, dapat %v", err)
+	}
+}

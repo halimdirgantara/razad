@@ -4,11 +4,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
 // ErrNotFound is returned when a job or run does not exist.
 var ErrNotFound = errors.New("job: not found")
+
+// ErrDuplicateKind is returned when a second job is created for a kind that
+// already has one; the scheduler keeps one schedule per kind.
+var ErrDuplicateKind = errors.New("job: a job for this kind already exists")
 
 // Repository persists jobs and their runs.
 type Repository struct {
@@ -35,6 +40,9 @@ func (r *Repository) Create(name, kind string, intervalSeconds int, nextRun time
 		name, kind, intervalSeconds, nextRun.Unix(), time.Now().Unix(),
 	).Scan(&j.ID, &j.Name, &j.Kind, &j.IntervalSeconds, &enabled, &lastRun, &nextRunUnix, &createdUnix)
 	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return nil, ErrDuplicateKind
+		}
 		return nil, fmt.Errorf("job: create: %w", err)
 	}
 	j.Enabled = enabled == 1
