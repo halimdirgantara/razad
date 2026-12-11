@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io/fs"
 	"log"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,8 +24,12 @@ import (
 	"github.com/razad/razad/internal/config"
 	"github.com/razad/razad/internal/crypto"
 	"github.com/razad/razad/internal/database"
+	"github.com/razad/razad/internal/deployments"
+	"github.com/razad/razad/internal/domains"
+	"github.com/razad/razad/internal/install"
 	"github.com/razad/razad/internal/org"
 	"github.com/razad/razad/internal/process"
+	"github.com/razad/razad/internal/projects"
 	"github.com/razad/razad/internal/proxy"
 	"github.com/razad/razad/internal/server"
 	"github.com/razad/razad/internal/ssl"
@@ -33,9 +39,40 @@ import (
 )
 
 func main() {
+	// CLI sub-commands. The daemon is normally started with no args; flags
+	// here are used by the installer (`-install`) and operators (`-migrate`).
+	installFlag := flag.Bool("install", false, "materialize systemd unit + config and exit")
+	migrateFlag := flag.Bool("migrate", false, "run pending migrations and exit")
+	migrateDownFlag := flag.Int("migrate-down", 0, "rollback N migrations and exit")
+	migrateStatusFlag := flag.Bool("migrate-status", false, "print migration status and exit")
+
+	installDataDir := flag.String("data-dir", "", "data directory (install)")
+	installConfig := flag.String("config", "", "config file path (install)")
+	installHost := flag.String("host", "", "listen host (install)")
+	installPort := flag.Int("port", 0, "listen port (install)")
+	installService := flag.String("service-name", "", "systemd service name (install)")
+	installUser := flag.String("user", "", "system user (install)")
+	installGroup := flag.String("group", "", "system group (install)")
+
+	flag.Parse()
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)
+	}
+
+	if *installFlag {
+		runInstall(cfg, installOpts{
+			DataDir: *installDataDir, Config: *installConfig,
+			Host: *installHost, Port: *installPort,
+			ServiceName: *installService, User: *installUser, Group: *installGroup,
+		})
+		return
+	}
+
+	if *migrateFlag || *migrateDownFlag > 0 || *migrateStatusFlag {
+		runMigrateCLI(cfg, *migrateFlag, *migrateDownFlag, *migrateStatusFlag)
+		return
 	}
 
 	logLevel := slog.LevelInfo
@@ -64,6 +101,7 @@ func main() {
 
 	// --- Audit ---
 	auditSvc := audit.NewService(db)
+	auditHandler := audit.NewHandler(auditSvc)
 
 	// --- Auth ---
 	authRepo := auth.NewRepository(db)
@@ -76,6 +114,12 @@ func main() {
 	orgSvc := org.NewService(orgRepo)
 	orgSvc.SetAuditor(auditSvc)
 	orgHandler := org.NewHandler(orgSvc)
+
+	// --- Projects ---
+	projectRepo := projects.NewRepository(db)
+	projectSvc := projects.NewService(projectRepo)
+	projectSvc.SetAuditor(auditSvc)
+	projectHandler := projects.NewHandler(projectSvc)
 
 	// --- Crypto ---
 	enc, err := crypto.New(cfg.Auth.SecretKey)
@@ -111,6 +155,7 @@ func main() {
 	// --- Database ---
 	dbRepo := database.NewRepository(db)
 	dbSvc := database.NewService(dbRepo, procRunner, cfg.DataDir)
+	dbSvc.SetEncrypter(enc)
 	dbHandler := database.NewHandler(dbSvc)
 
 	// --- AI ---
@@ -123,7 +168,20 @@ func main() {
 
 	// --- SSL ---
 	sslSvc := ssl.NewService(filepath.Join(cfg.DataDir, "letsencrypt"))
-	sslHandler := ssl.NewHandler(sslSvc, auditSvc)
+	sslSvc.SetRepository(ssl.NewRepository(db))
+	sslSvc.SetAuditor(auditSvc)
+	sslHandler := ssl.NewHandler(sslSvc)
+
+	// --- Domains ---
+	domainRepo := domains.NewRepository(db)
+	domainSvc := domains.NewService(domainRepo)
+	domainSvc.SetAuditor(auditSvc)
+	domainHandler := domains.NewHandler(domainSvc)
+
+	// --- Deployments ---
+	deploymentSvc := deployments.NewService(deployments.NewAppAdapter(appRepo))
+	deploymentSvc.SetAuditor(auditSvc)
+	deploymentHandler := deployments.NewHandler(deploymentSvc)
 
 	// --- Seed admin ---
 	seedAdminIfNeeded(authSvc)
@@ -155,6 +213,18 @@ func main() {
 		}
 	}))
 
+	// --- Project Routes (full CRUD on /api/v1/projects) ---
+	protected.HandleFunc("/api/v1/projects", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			projectHandler.List(w, r)
+		case http.MethodPost:
+			projectHandler.Create(w, r)
+		default:
+			api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+	})
+
 	// --- App Routes ---
 	protected.Handle("/api/v1/apps", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -180,6 +250,12 @@ func main() {
 			appHandler.Stop(w, r)
 		case hasSuffix(path, "/restart") && r.Method == http.MethodPost:
 			appHandler.Restart(w, r)
+		case hasSuffix(path, "/upload") && r.Method == http.MethodPost:
+			appHandler.Upload(w, r)
+		case hasSuffix(path, "/redeploy") && r.Method == http.MethodPost:
+			deploymentHandler.Redeploy(w, r)
+		case strings.Count(path, "/") >= 5 && isEnvKeyPath(path) && r.Method == http.MethodDelete:
+			appHandler.EnvKey(w, r)
 		case hasSuffix(path, "/env"):
 			appHandler.Env(w, r)
 		case r.Method == http.MethodGet:
@@ -194,6 +270,12 @@ func main() {
 	protected.Handle("/api/v1/projects/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if hasSuffix(r.URL.Path, "/apps") && r.Method == http.MethodGet {
 			appHandler.List(w, r)
+		} else if r.Method == http.MethodGet {
+			projectHandler.Get(w, r)
+		} else if r.Method == http.MethodPatch {
+			projectHandler.Update(w, r)
+		} else if r.Method == http.MethodDelete {
+			projectHandler.Delete(w, r)
 		} else {
 			api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 		}
@@ -239,6 +321,64 @@ func main() {
 	protected.HandleFunc("/api/v1/ssl/issue", sslHandler.Issue)
 	protected.HandleFunc("/api/v1/ssl/renew", sslHandler.Renew)
 
+	// --- Audit ---
+	protected.HandleFunc("/api/v1/audit/events", auditHandler.ListEvents)
+
+	// --- Deployment Routes ---
+	protected.HandleFunc("/api/v1/deployments", deploymentHandler.List)
+	protected.Handle("/api/v1/deployments/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		switch {
+		case hasSuffix(path, "/rollback") && r.Method == http.MethodPost:
+			deploymentHandler.Rollback(w, r)
+		case r.Method == http.MethodGet:
+			deploymentHandler.Get(w, r)
+		default:
+			api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+	}))
+	protected.HandleFunc("/api/v1/ssl/certificates", sslHandler.List)
+	protected.Handle("/api/v1/ssl/certificates/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		switch {
+		case hasSuffix(path, "/status") && r.Method == http.MethodGet:
+			sslHandler.Status(w, r)
+		case r.Method == http.MethodGet:
+			sslHandler.Get(w, r)
+		default:
+			api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+	}))
+
+	// --- Domain Routes ---
+	protected.Handle("/api/v1/domains", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			domainHandler.List(w, r)
+		case http.MethodPost:
+			domainHandler.Create(w, r)
+		default:
+			api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+	}))
+	protected.Handle("/api/v1/domains/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		switch {
+		case hasSuffix(path, "/bind") && r.Method == http.MethodPost:
+			domainHandler.Bind(w, r)
+		case hasSuffix(path, "/unbind") && r.Method == http.MethodPost:
+			domainHandler.Unbind(w, r)
+		case r.Method == http.MethodGet:
+			domainHandler.Get(w, r)
+		case r.Method == http.MethodPatch:
+			domainHandler.Update(w, r)
+		case r.Method == http.MethodDelete:
+			domainHandler.Delete(w, r)
+		default:
+			api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+	}))
+
 	// --- UI ---
 	router.Handle("/", spaFallbackHandler(web.UI))
 
@@ -276,6 +416,112 @@ func main() {
 	slog.Info("shutdown complete")
 }
 
+type installOpts struct {
+	DataDir     string
+	Config      string
+	Host        string
+	Port        int
+	ServiceName string
+	User        string
+	Group       string
+}
+
+func runInstall(cfg config.Config, o installOpts) {
+	opts := install.DefaultOptions()
+	if o.DataDir != "" {
+		opts.DataDir = o.DataDir
+	} else {
+		opts.DataDir = cfg.DataDir
+	}
+	if o.Config != "" {
+		opts.ConfigPath = o.Config
+	}
+	if o.Host != "" {
+		opts.Host = o.Host
+	} else {
+		opts.Host = cfg.Host
+	}
+	if o.Port != 0 {
+		opts.Port = o.Port
+	} else {
+		opts.Port = cfg.Port
+	}
+	if o.ServiceName != "" {
+		opts.ServiceName = o.ServiceName
+	}
+	if o.User != "" {
+		opts.User = o.User
+	}
+	if o.Group != "" {
+		opts.Group = o.Group
+	}
+
+	if err := opts.Validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "install: invalid options: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := install.EnsureUser(opts.User, opts.Group); err != nil {
+		fmt.Fprintf(os.Stderr, "install: ensure user: %v\n", err)
+		os.Exit(1)
+	}
+	if err := install.EnsureDirectories(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "install: ensure directories: %v\n", err)
+		os.Exit(1)
+	}
+	if err := install.WriteConfigFile(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "install: write config: %v\n", err)
+		os.Exit(1)
+	}
+	if _, err := install.WriteUnitFile(opts); err != nil {
+		// On non-Linux, WriteUnitFile returns an error. Print a warning
+		// rather than failing so the installer can still be tested on macOS.
+		fmt.Fprintf(os.Stderr, "install: write unit (non-fatal): %v\n", err)
+	}
+	if err := install.ReloadSystemd(); err != nil {
+		fmt.Fprintf(os.Stderr, "install: reload systemd: %v\n", err)
+	}
+	if err := install.Enable(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "install: enable service: %v\n", err)
+	}
+	fmt.Printf("razad installed: data=%s config=%s service=%s\n",
+		opts.DataDir, opts.ConfigPath, opts.ServiceName)
+}
+
+func runMigrateCLI(cfg config.Config, up bool, down int, status bool) {
+	db, err := database.Open(cfg.Database)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate: open: %v\n", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	switch {
+	case status:
+		st, err := database.Status(db)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "migrate: status: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%-8s %-20s %s\n", "VERSION", "NAME", "APPLIED")
+		for _, s := range st {
+			fmt.Printf("%-8d %-20s %v\n", s.Version, s.Name, s.Applied)
+		}
+	case down > 0:
+		if err := database.MigrateDown(db, down); err != nil {
+			fmt.Fprintf(os.Stderr, "migrate: down: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("rolled back %d migration(s)\n", down)
+	default:
+		if err := database.Migrate(db); err != nil {
+			fmt.Fprintf(os.Stderr, "migrate: up: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("migrations applied")
+	}
+}
+
 func seedAdminIfNeeded(svc *auth.Service) {
 	_, err := svc.Register("admin", "admin@razad.local", "razadadmin")
 	if err != nil {
@@ -287,6 +533,17 @@ func seedAdminIfNeeded(svc *auth.Service) {
 func hasSuffix(path, suffix string) bool {
 	n := len(path) - len(suffix)
 	return n >= 0 && path[n:] == suffix
+}
+
+// isEnvKeyPath reports whether the path is /api/v1/apps/{id}/env/{key}.
+func isEnvKeyPath(path string) bool {
+	const prefix = "/api/v1/apps/"
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(path, prefix)
+	parts := strings.Split(rest, "/")
+	return len(parts) == 3 && parts[1] == "env" && parts[2] != ""
 }
 
 func spaFallbackHandler(embedFS fs.FS) http.Handler {
@@ -353,3 +610,6 @@ func mimeType(path string) string {
 		return "application/octet-stream"
 	}
 }
+
+// ensure strings is referenced for the strings.ContainsAny usage above
+var _ = strings.ContainsAny

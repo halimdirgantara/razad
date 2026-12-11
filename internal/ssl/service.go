@@ -1,28 +1,88 @@
+// Package ssl provides SSL certificate issuance, renewal, and tracking
+// through a real certbot integration backed by a database record per
+// certificate.
 package ssl
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/razad/razad/internal/audit"
 )
 
 // Request describes a cert issuance/renewal request.
 type Request struct {
-	Domain  string
-	Email   string
-	Webroot string
+	Domain    string `json:"domain"`
+	Email     string `json:"email"`
+	Webroot   string `json:"webroot"`
+	DomainID  string `json:"domain_id,omitempty"`
+	Staging   bool   `json:"staging,omitempty"`
 }
 
-// Service provides certbot command scaffolding and path helpers.
+// Certificate is the on-disk representation of an SSL certificate.
+type Certificate struct {
+	ID          string     `json:"id"`
+	DomainID    string     `json:"domain_id"`
+	Issuer      string     `json:"issuer"`
+	Status      string     `json:"status"` // pending, issuing, issued, renewing, failed, expired
+	CommonName  string     `json:"common_name"`
+	Serial      string     `json:"serial,omitempty"`
+	IssuedAt    *time.Time `json:"issued_at,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	RenewedAt   *time.Time `json:"renewed_at,omitempty"`
+	LastError   string     `json:"last_error,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// Issuer abstracts certbot execution so tests can inject a fake. The
+// default Issuer shells out to /usr/bin/certbot.
+type Issuer interface {
+	Issue(ctx context.Context, req Request) (*Certificate, error)
+	Renew(ctx context.Context, domain string) (*Certificate, error)
+}
+
+// Service provides certbot-backed certificate issuance and renewal.
 type Service struct {
 	baseDir string
+	repo    *Repository
+	audit   *audit.Service
+	issuer  Issuer
 }
 
 // NewService creates an SSL service rooted at baseDir.
 func NewService(baseDir string) *Service {
-	return &Service{baseDir: baseDir}
+	return &Service{baseDir: baseDir, issuer: NewCertbotIssuer(baseDir)}
+}
+
+// SetRepository attaches the certificate persistence layer.
+func (s *Service) SetRepository(repo *Repository) {
+	s.repo = repo
+}
+
+// SetAuditor attaches an audit recorder.
+func (s *Service) SetAuditor(auditor *audit.Service) {
+	s.audit = auditor
+}
+
+// SetIssuer overrides the default certbot issuer. Used in tests.
+func (s *Service) SetIssuer(issuer Issuer) {
+	s.issuer = issuer
+}
+
+func (s *Service) record(ctx context.Context, actorID, action, entityType, entityID string, metadata map[string]any) {
+	if s.audit == nil {
+		return
+	}
+	_ = s.audit.Record(ctx, actorID, action, entityType, entityID, metadata)
 }
 
 // ValidateRequest checks whether the request is suitable for certbot.
@@ -33,20 +93,22 @@ func (s *Service) ValidateRequest(req Request) error {
 	if strings.TrimSpace(req.Email) == "" || !strings.Contains(req.Email, "@") {
 		return fmt.Errorf("ssl: email is required")
 	}
-	if strings.TrimSpace(req.Webroot) == "" {
-		return fmt.Errorf("ssl: webroot is required")
-	}
 	return nil
 }
 
-// IssueCommand renders a certbot issuance command.
+// IssueCommand renders a certbot issuance command. Exposed for callers that
+// want to surface the command for inspection.
 func (s *Service) IssueCommand(req Request) (string, error) {
 	if err := s.ValidateRequest(req); err != nil {
 		return "", err
 	}
+	stage := ""
+	if req.Staging {
+		stage = " --staging"
+	}
 	return fmt.Sprintf(
-		"certbot certonly --webroot -w %s -d %s --email %s --agree-tos --non-interactive --keep-until-expiring",
-		req.Webroot, req.Domain, req.Email,
+		"certbot certonly --webroot -w %s -d %s --email %s --agree-tos --non-interactive --keep-until-expiring%s",
+		req.Webroot, req.Domain, req.Email, stage,
 	), nil
 }
 
@@ -66,6 +128,388 @@ func (s *Service) Paths(domain string) (certPath, keyPath string, err error) {
 	live := filepath.Join(s.baseDir, "live", domain)
 	return filepath.Join(live, "fullchain.pem"), filepath.Join(live, "privkey.pem"), nil
 }
+
+// Issue requests and stores a new certificate.
+func (s *Service) Issue(ctx context.Context, userID string, req Request) (*Certificate, error) {
+	if err := s.ValidateRequest(req); err != nil {
+		return nil, err
+	}
+	if s.repo == nil {
+		return nil, errors.New("ssl: repository not configured")
+	}
+
+	// Mark any existing row as superseded.
+	existing, _ := s.repo.FindByDomain(req.Domain)
+	if existing != nil {
+		_ = s.repo.SetStatus(existing.ID, "superseded")
+	}
+
+	cert, err := s.issuer.Issue(ctx, req)
+	if err != nil {
+		s.record(ctx, userID, "ssl.issue.failed", "certificate", req.Domain, map[string]any{"error": err.Error()})
+		return nil, err
+	}
+	cert.DomainID = req.DomainID
+	cert.Status = "issued"
+	if existing != nil {
+		cert.ID = existing.ID
+		if err := s.repo.Update(cert); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := s.repo.Create(cert); err != nil {
+			return nil, err
+		}
+	}
+	s.record(ctx, userID, "ssl.issue.success", "certificate", cert.ID, map[string]any{"domain": cert.CommonName})
+	return cert, nil
+}
+
+// Renew renews an existing certificate.
+func (s *Service) Renew(ctx context.Context, userID, domain string) (*Certificate, error) {
+	if err := validateDomain(domain); err != nil {
+		return nil, err
+	}
+	if s.repo == nil {
+		return nil, errors.New("ssl: repository not configured")
+	}
+	cert, err := s.issuer.Renew(ctx, domain)
+	if err != nil {
+		s.record(ctx, userID, "ssl.renew.failed", "certificate", domain, map[string]any{"error": err.Error()})
+		return nil, err
+	}
+	// Preserve the persisted ID by looking up the existing record.
+	existing, _ := s.repo.FindByDomain(domain)
+	if existing != nil {
+		cert.ID = existing.ID
+	}
+	if err := s.repo.Update(cert); err != nil {
+		return nil, err
+	}
+	s.record(ctx, userID, "ssl.renew.success", "certificate", cert.ID, map[string]any{"domain": cert.CommonName})
+	return cert, nil
+}
+
+// List returns all certificates.
+func (s *Service) List() ([]Certificate, error) {
+	if s.repo == nil {
+		return nil, errors.New("ssl: repository not configured")
+	}
+	return s.repo.List()
+}
+
+// Get returns a certificate by ID.
+func (s *Service) Get(id string) (*Certificate, error) {
+	if s.repo == nil {
+		return nil, errors.New("ssl: repository not configured")
+	}
+	return s.repo.FindByID(id)
+}
+
+// Status returns the lifecycle status of a certificate.
+func (s *Service) Status(id string) (string, error) {
+	cert, err := s.Get(id)
+	if err != nil {
+		return "", err
+	}
+	return cert.Status, nil
+}
+
+// ---------------------------------------------------------------------------
+// Certbot issuer
+// ---------------------------------------------------------------------------
+
+// CertbotIssuer is the default Issuer that shells out to the certbot CLI.
+type CertbotIssuer struct {
+	baseDir string
+}
+
+// NewCertbotIssuer creates a certbot-backed Issuer.
+func NewCertbotIssuer(baseDir string) *CertbotIssuer {
+	return &CertbotIssuer{baseDir: baseDir}
+}
+
+// Issue runs certbot certonly for the given request.
+func (c *CertbotIssuer) Issue(ctx context.Context, req Request) (*Certificate, error) {
+	if _, err := exec.LookPath("certbot"); err != nil {
+		return nil, fmt.Errorf("ssl: certbot binary not found in PATH: %w", err)
+	}
+	webroot := req.Webroot
+	if webroot == "" {
+		webroot = "/var/lib/razad/webroot"
+	}
+	args := []string{
+		"certonly", "--webroot",
+		"-w", webroot,
+		"-d", req.Domain,
+		"--email", req.Email,
+		"--agree-tos",
+		"--non-interactive",
+		"--keep-until-expiring",
+		"--cert-name", req.Domain,
+	}
+	if req.Staging {
+		args = append(args, "--staging")
+	}
+	cmd := exec.CommandContext(ctx, "certbot", args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("ssl: certbot issue failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return &Certificate{
+		Issuer:     "letsencrypt",
+		CommonName: req.Domain,
+		Status:     "issued",
+		IssuedAt:   timePtr(time.Now()),
+		ExpiresAt:  timePtr(time.Now().Add(90 * 24 * time.Hour)),
+	}, nil
+}
+
+// Renew runs certbot renew for the given domain.
+func (c *CertbotIssuer) Renew(ctx context.Context, domain string) (*Certificate, error) {
+	if _, err := exec.LookPath("certbot"); err != nil {
+		return nil, fmt.Errorf("ssl: certbot binary not found: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, "certbot", "renew", "--cert-name", domain, "--non-interactive")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("ssl: certbot renew failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return &Certificate{
+		Issuer:     "letsencrypt",
+		CommonName: domain,
+		Status:     "renewed",
+		RenewedAt:  timePtr(time.Now()),
+		ExpiresAt:  timePtr(time.Now().Add(90 * 24 * time.Hour)),
+	}, nil
+}
+
+func timePtr(t time.Time) *time.Time { return &t }
+
+// ---------------------------------------------------------------------------
+// Repository
+// ---------------------------------------------------------------------------
+
+// Repository persists certificate records.
+type Repository struct {
+	db *sql.DB
+}
+
+// NewRepository creates a certificate repository.
+func NewRepository(db *sql.DB) *Repository {
+	return &Repository{db: db}
+}
+
+// Create inserts a new certificate row.
+func (r *Repository) Create(c *Certificate) error {
+	var issuedAt, expiresAt, renewedAt sql.NullTime
+	if c.IssuedAt != nil {
+		issuedAt = sql.NullTime{Time: *c.IssuedAt, Valid: true}
+	}
+	if c.ExpiresAt != nil {
+		expiresAt = sql.NullTime{Time: *c.ExpiresAt, Valid: true}
+	}
+	if c.RenewedAt != nil {
+		renewedAt = sql.NullTime{Time: *c.RenewedAt, Valid: true}
+	}
+	_, err := r.db.Exec(
+		`INSERT INTO certificates (id, domain_id, issuer, status, common_name, serial, issued_at, expires_at, renewed_at, last_error, created_at, updated_at)
+		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+		c.DomainID, c.Issuer, c.Status, c.CommonName, c.Serial,
+		nullableTime(issuedAt), nullableTime(expiresAt), nullableTime(renewedAt),
+		c.LastError,
+	)
+	if err != nil {
+		return fmt.Errorf("ssl: insert certificate: %w", err)
+	}
+	return nil
+}
+
+// Update mutates mutable fields.
+func (r *Repository) Update(c *Certificate) error {
+	if c.ID == "" {
+		return errors.New("ssl: certificate id required")
+	}
+	var issuedAt, expiresAt, renewedAt sql.NullTime
+	if c.IssuedAt != nil {
+		issuedAt = sql.NullTime{Time: *c.IssuedAt, Valid: true}
+	}
+	if c.ExpiresAt != nil {
+		expiresAt = sql.NullTime{Time: *c.ExpiresAt, Valid: true}
+	}
+	if c.RenewedAt != nil {
+		renewedAt = sql.NullTime{Time: *c.RenewedAt, Valid: true}
+	}
+	_, err := r.db.Exec(
+		`UPDATE certificates
+		 SET domain_id = ?, issuer = ?, status = ?, common_name = ?, serial = ?,
+		     issued_at = ?, expires_at = ?, renewed_at = ?, last_error = ?, updated_at = datetime('now')
+		 WHERE id = ?`,
+		c.DomainID, c.Issuer, c.Status, c.CommonName, c.Serial,
+		nullableTime(issuedAt), nullableTime(expiresAt), nullableTime(renewedAt),
+		c.LastError, c.ID,
+	)
+	if err != nil {
+		return fmt.Errorf("ssl: update certificate: %w", err)
+	}
+	return nil
+}
+
+// SetStatus updates only the status (and last_error when failing).
+func (r *Repository) SetStatus(id, status string) error {
+	_, err := r.db.Exec(
+		`UPDATE certificates SET status = ?, updated_at = datetime('now') WHERE id = ?`,
+		status, id,
+	)
+	return err
+}
+
+// FindByID retrieves a certificate by ID.
+func (r *Repository) FindByID(id string) (*Certificate, error) {
+	c := &Certificate{}
+	var issuedAt, expiresAt, renewedAt sql.NullTime
+	var domainID, serial, lastError sql.NullString
+	err := r.db.QueryRow(
+		`SELECT id, domain_id, issuer, status, common_name, serial, issued_at, expires_at, renewed_at, last_error, created_at, updated_at
+		 FROM certificates WHERE id = ?`, id,
+	).Scan(&c.ID, &domainID, &c.Issuer, &c.Status, &c.CommonName, &serial,
+		&issuedAt, &expiresAt, &renewedAt, &lastError, &c.CreatedAt, &c.UpdatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("ssl: find by id: %w", err)
+	}
+	c.DomainID = domainID.String
+	c.Serial = serial.String
+	c.LastError = lastError.String
+	if issuedAt.Valid {
+		c.IssuedAt = &issuedAt.Time
+	}
+	if expiresAt.Valid {
+		c.ExpiresAt = &expiresAt.Time
+	}
+	if renewedAt.Valid {
+		c.RenewedAt = &renewedAt.Time
+	}
+	return c, nil
+}
+
+// FindByDomain returns the certificate for a domain (most recent).
+func (r *Repository) FindByDomain(domain string) (*Certificate, error) {
+	c := &Certificate{}
+	var issuedAt, expiresAt, renewedAt sql.NullTime
+	var domainID, serial, lastError sql.NullString
+	err := r.db.QueryRow(
+		`SELECT id, domain_id, issuer, status, common_name, serial, issued_at, expires_at, renewed_at, last_error, created_at, updated_at
+		 FROM certificates WHERE common_name = ? ORDER BY created_at DESC LIMIT 1`, domain,
+	).Scan(&c.ID, &domainID, &c.Issuer, &c.Status, &c.CommonName, &serial,
+		&issuedAt, &expiresAt, &renewedAt, &lastError, &c.CreatedAt, &c.UpdatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("ssl: find by domain: %w", err)
+	}
+	c.DomainID = domainID.String
+	c.Serial = serial.String
+	c.LastError = lastError.String
+	if issuedAt.Valid {
+		c.IssuedAt = &issuedAt.Time
+	}
+	if expiresAt.Valid {
+		c.ExpiresAt = &expiresAt.Time
+	}
+	if renewedAt.Valid {
+		c.RenewedAt = &renewedAt.Time
+	}
+	return c, nil
+}
+
+// List returns all certificates.
+func (r *Repository) List() ([]Certificate, error) {
+	rows, err := r.db.Query(
+		`SELECT id, domain_id, issuer, status, common_name, serial, issued_at, expires_at, renewed_at, last_error, created_at, updated_at
+		 FROM certificates ORDER BY created_at DESC`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("ssl: list: %w", err)
+	}
+	defer rows.Close()
+	var out []Certificate
+	for rows.Next() {
+		var c Certificate
+		var issuedAt, expiresAt, renewedAt sql.NullTime
+		var domainID, serial, lastError sql.NullString
+		if err := rows.Scan(&c.ID, &domainID, &c.Issuer, &c.Status, &c.CommonName, &serial,
+			&issuedAt, &expiresAt, &renewedAt, &lastError, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("ssl: list scan: %w", err)
+		}
+		c.DomainID = domainID.String
+		c.Serial = serial.String
+		c.LastError = lastError.String
+		if issuedAt.Valid {
+			c.IssuedAt = &issuedAt.Time
+		}
+		if expiresAt.Valid {
+			c.ExpiresAt = &expiresAt.Time
+		}
+		if renewedAt.Valid {
+			c.RenewedAt = &renewedAt.Time
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// FindExpiringSoon returns certificates that expire within `window`.
+func (r *Repository) FindExpiringSoon(window time.Duration) ([]Certificate, error) {
+	cutoff := time.Now().Add(window)
+	rows, err := r.db.Query(
+		`SELECT id, domain_id, issuer, status, common_name, serial, issued_at, expires_at, renewed_at, last_error, created_at, updated_at
+		 FROM certificates WHERE expires_at IS NOT NULL AND expires_at <= ? AND status NOT IN ('expired', 'superseded')`,
+		cutoff,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("ssl: find expiring: %w", err)
+	}
+	defer rows.Close()
+	var out []Certificate
+	for rows.Next() {
+		var c Certificate
+		var issuedAt, expiresAt, renewedAt sql.NullTime
+		var domainID, serial, lastError sql.NullString
+		if err := rows.Scan(&c.ID, &domainID, &c.Issuer, &c.Status, &c.CommonName, &serial,
+			&issuedAt, &expiresAt, &renewedAt, &lastError, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("ssl: expiring scan: %w", err)
+		}
+		c.DomainID = domainID.String
+		c.Serial = serial.String
+		c.LastError = lastError.String
+		if issuedAt.Valid {
+			c.IssuedAt = &issuedAt.Time
+		}
+		if expiresAt.Valid {
+			c.ExpiresAt = &expiresAt.Time
+		}
+		if renewedAt.Valid {
+			c.RenewedAt = &renewedAt.Time
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// Delete removes a certificate row.
+func (r *Repository) Delete(id string) error {
+	_, err := r.db.Exec(`DELETE FROM certificates WHERE id = ?`, id)
+	return err
+}
+
+func nullableTime(t sql.NullTime) any {
+	if !t.Valid {
+		return nil
+	}
+	return t.Time
+}
+
+// ---------------------------------------------------------------------------
+// Validation
+// ---------------------------------------------------------------------------
 
 var domainRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
