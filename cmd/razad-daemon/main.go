@@ -21,6 +21,7 @@ import (
 	"github.com/razad/razad/internal/app"
 	"github.com/razad/razad/internal/audit"
 	"github.com/razad/razad/internal/auth"
+	"github.com/razad/razad/internal/backup"
 	"github.com/razad/razad/internal/config"
 	"github.com/razad/razad/internal/crypto"
 	"github.com/razad/razad/internal/database"
@@ -46,6 +47,7 @@ func main() {
 	migrateFlag := flag.Bool("migrate", false, "run pending migrations and exit")
 	migrateDownFlag := flag.Int("migrate-down", 0, "rollback N migrations and exit")
 	migrateStatusFlag := flag.Bool("migrate-status", false, "print migration status and exit")
+	restoreFile := flag.String("restore", "", "restore the database or data dir from an archive and exit (stop the daemon first)")
 
 	installDataDir := flag.String("data-dir", "", "data directory (install)")
 	installConfig := flag.String("config", "", "config file path (install)")
@@ -68,6 +70,11 @@ func main() {
 			Host: *installHost, Port: *installPort,
 			ServiceName: *installService, User: *installUser, Group: *installGroup,
 		})
+		return
+	}
+
+	if *restoreFile != "" {
+		runRestoreCLI(cfg, *restoreFile)
 		return
 	}
 
@@ -169,6 +176,7 @@ func main() {
 
 	// --- SSL ---
 	sslSvc := ssl.NewService(filepath.Join(cfg.DataDir, "letsencrypt"))
+	backupSvc := backup.NewService(db, cfg.DataDir)
 	sslSvc.SetRepository(ssl.NewRepository(db))
 	sslSvc.SetAuditor(auditSvc)
 	sslHandler := ssl.NewHandler(sslSvc)
@@ -209,6 +217,17 @@ func main() {
 		slog.Error("register job handler", "kind", "certificate_check", "error", err)
 		os.Exit(1)
 	}
+	if err := jobSvc.Register("backup", func(context.Context) (string, error) {
+		b, err := backupSvc.Create(backup.KindDatabase)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("backup database %s (%d KB)", b.Filename, b.SizeBytes/1024), nil
+	}); err != nil {
+		slog.Error("register job handler", "kind", "backup", "error", err)
+		os.Exit(1)
+	}
+	backupHandler := backup.NewHandler(backupSvc)
 	jobHandler := job.NewHandler(jobSvc)
 	// Defaults are created once; a fresh install gets both without setup.
 	for _, bawaan := range []struct {
@@ -218,6 +237,7 @@ func main() {
 	}{
 		{"Retensi log", "log_retention", 24 * 3600},
 		{"Pemeriksaan sertifikat", "certificate_check", 24 * 3600},
+		{"Backup database", "backup", 24 * 3600},
 	} {
 		if _, err := jobSvc.EnsureDefault(bawaan.nama, bawaan.kind, bawaan.detik); err != nil {
 			slog.Warn("default job not created", "kind", bawaan.kind, "error", err)
@@ -381,6 +401,19 @@ func main() {
 		}
 	}))
 	protected.Handle("/api/v1/jobs/", http.HandlerFunc(jobHandler.Item))
+
+	// --- Backup Routes ---
+	protected.Handle("/api/v1/backups", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			backupHandler.List(w, r)
+		case http.MethodPost:
+			backupHandler.Create(w, r)
+		default:
+			api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		}
+	}))
+	protected.Handle("/api/v1/backups/", http.HandlerFunc(backupHandler.Item))
 
 	// --- Deployment Routes ---
 	protected.HandleFunc("/api/v1/deployments", deploymentHandler.List)
@@ -689,3 +722,14 @@ func mimeType(path string) string {
 
 // ensure strings is referenced for the strings.ContainsAny usage above
 var _ = strings.ContainsAny
+
+func runRestoreCLI(cfg config.Config, arsip string) {
+	svc := backup.NewService(nil, cfg.DataDir)
+	ringkas, err := svc.Restore(arsip)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "restore: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("restore: %s\n", ringkas)
+	fmt.Println("restore: jalankan ulang daemon, lalu buka panel untuk memastikan data kembali")
+}
