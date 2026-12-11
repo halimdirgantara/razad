@@ -13,10 +13,11 @@ const (
 const (
 	EventJobFailed    = "job_failed"
 	EventDeployFailed = "deploy_failed"
+	EventDiskWarning  = "disk_warning"
 )
 
 // Events lists the events the daemon can emit today.
-var Events = []string{EventJobFailed, EventDeployFailed}
+var Events = []string{EventJobFailed, EventDeployFailed, EventDiskWarning}
 
 // Channel is one outbound webhook. URL is never serialised; only Hint is.
 type Channel struct {

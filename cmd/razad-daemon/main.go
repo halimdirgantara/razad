@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/razad/razad/internal/crypto"
 	"github.com/razad/razad/internal/database"
 	"github.com/razad/razad/internal/deployments"
+	"github.com/razad/razad/internal/disk"
 	"github.com/razad/razad/internal/domains"
 	"github.com/razad/razad/internal/install"
 	"github.com/razad/razad/internal/job"
@@ -197,6 +199,7 @@ func main() {
 	jobRepo := job.NewRepository(db)
 	jobSvc := job.NewService(jobRepo)
 	notifSvc := notification.NewService(notification.NewRepository(db), enc)
+	diskSvc := disk.NewService(cfg.DataDir, cfg.Disk.WarnPercent, cfg.Disk.CritPercent)
 	appSvc.SetDeployFailureHook(func(appID, appName, deploymentID, pesan string) {
 		notifSvc.NotifyDeployFailed(appName, appID, deploymentID, pesan)
 	})
@@ -236,8 +239,33 @@ func main() {
 		slog.Error("register job handler", "kind", "backup", "error", err)
 		os.Exit(1)
 	}
+	var levelDiskTerakhir string
+	var levelDiskMu sync.Mutex
+	if err := jobSvc.Register("disk_check", func(ctx context.Context) (string, error) {
+		u, err := diskSvc.Usage()
+		if err != nil {
+			return "", err
+		}
+		levelDiskMu.Lock()
+		berubah := levelDiskTerakhir != u.Level
+		levelDiskTerakhir = u.Level
+		levelDiskMu.Unlock()
+
+		// Satu peringatan per transisi level: berganti jam tiap jam saat disk
+		// masih penuh akan jadi spam.
+		if berubah && u.Level != disk.LevelOK {
+			notifSvc.NotifyDiskWarning(u.Level, u.Percent, u.WarnPercent, u.CritPercent, u.FreeBytes, u.TotalBytes)
+		}
+		return fmt.Sprintf("disk %.1f%% terpakai (level %s), sisa %s dari %s",
+			u.Percent, u.Level, disk.FormatBytes(u.FreeBytes), disk.FormatBytes(u.TotalBytes)), nil
+	}); err != nil {
+		slog.Error("register job handler", "kind", "disk_check", "error", err)
+		os.Exit(1)
+	}
+
 	backupHandler := backup.NewHandler(backupSvc)
 	notifHandler := notification.NewHandler(notifSvc)
+	diskHandler := disk.NewHandler(diskSvc)
 	jobHandler := job.NewHandler(jobSvc)
 	// Defaults are created once; a fresh install gets both without setup.
 	for _, bawaan := range []struct {
@@ -248,6 +276,7 @@ func main() {
 		{"Retensi log", "log_retention", 24 * 3600},
 		{"Pemeriksaan sertifikat", "certificate_check", 24 * 3600},
 		{"Backup database", "backup", 24 * 3600},
+		{"Cek kapasitas disk", "disk_check", 3600},
 	} {
 		if _, err := jobSvc.EnsureDefault(bawaan.nama, bawaan.kind, bawaan.detik); err != nil {
 			slog.Warn("default job not created", "kind", bawaan.kind, "error", err)
@@ -437,6 +466,9 @@ func main() {
 		}
 	}))
 	protected.Handle("/api/v1/notifications/", http.HandlerFunc(notifHandler.Item))
+
+	// --- System Routes ---
+	protected.HandleFunc("/api/v1/system/disk", diskHandler.Usage)
 
 	// --- Deployment Routes ---
 	protected.HandleFunc("/api/v1/deployments", deploymentHandler.List)

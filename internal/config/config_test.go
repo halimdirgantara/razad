@@ -116,3 +116,31 @@ func TestEnvOverrides(t *testing.T) {
 		t.Errorf("expected custom DSN, got %s", cfg.Database.DSN)
 	}
 }
+
+func TestValidate_DiskThresholds(t *testing.T) {
+	cfg := Defaults()
+	if cfg.Disk.WarnPercent != 80 || cfg.Disk.CritPercent != 90 {
+		t.Errorf("ambang bawaan: %+v", cfg.Disk)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("bawaan harus valid: %v", err)
+	}
+
+	cfg.Disk.WarnPercent = 95
+	cfg.Disk.CritPercent = 90
+	if err := cfg.Validate(); err == nil {
+		t.Error("warn di atas crit harus ditolak")
+	}
+
+	cfg.Disk.WarnPercent = 80
+	cfg.Disk.CritPercent = 80
+	if err := cfg.Validate(); err == nil {
+		t.Error("warn sama dengan crit harus ditolak")
+	}
+
+	cfg.Disk.WarnPercent = 0
+	cfg.Disk.CritPercent = 90
+	if err := cfg.Validate(); err == nil {
+		t.Error("warn 0 harus ditolak")
+	}
+}

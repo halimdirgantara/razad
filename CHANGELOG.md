@@ -28,6 +28,10 @@ All notable changes to Razad will be documented in this file.
 - Notification channels (`internal/notification`, migration `0006_notifications`): webhook, Slack, and Discord destinations that receive a message when a background job fails. The URL is encrypted at rest and only `scheme://host/…` is ever returned to the panel. `/api/v1/notifications` lists and creates channels, `PATCH` pauses one, `POST /api/v1/notifications/{id}/test` sends a test message, and every delivery records its HTTP status.
 - A `Notifications` page in the panel lists channels with their masked URL, subscription, last delivery status, and actions to send a test, pause, or delete one.
 
+- Disk capacity checks: `GET /api/v1/system/disk` reports the volume holding the data directory (percent used, free and total bytes, thresholds) plus the size of the database, the backups and the whole data directory. An hourly `disk_check` job reports the same numbers in the run history.
+- A `disk_warning` notification event fires when usage crosses the warn (default 80%) or critical (default 90%) threshold and when it drops back down — one message per level transition, so a full disk does not notify every hour. Thresholds are configurable with `RAZAD_DISK_WARN_PERCENT` and `RAZAD_DISK_CRIT_PERCENT`; a warn threshold above or equal to crit is rejected at startup.
+- The Backups page shows a capacity card with a usage bar, the three sizes, and a hint when the volume is nearly full.
+
 ### Changed
 - Login is throttled: five wrong passwords for one client address and account within five minutes now answer `429` with `Retry-After`, and a successful login clears the counter. The key ignores `X-Forwarded-For`, which is spoofable.
 - The WebSocket handshake rejects cross-origin requests: same host and scheme pass (scheme read from `X-Forwarded-Proto` behind a proxy), as do non-browser clients without an `Origin` header, and `RAZAD_ALLOWED_ORIGINS` lists extra origins such as a dev panel on `http://localhost:5173`.

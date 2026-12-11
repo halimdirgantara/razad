@@ -37,6 +37,9 @@ type Config struct {
 	// Database holds database connection configuration.
 	Database DatabaseConfig `json:"database" yaml:"database"`
 
+	// Disk holds capacity thresholds as a percentage of the volume.
+	Disk DiskConfig `json:"disk" yaml:"disk"`
+
 	// Auth holds authentication configuration.
 	Auth AuthConfig `json:"auth" yaml:"auth"`
 
@@ -74,6 +77,12 @@ type AuthConfig struct {
 	SecretKey string `json:"secret_key" yaml:"secret_key"`
 }
 
+// DiskConfig holds the percentages at which the daemon warns and escalates.
+type DiskConfig struct {
+	WarnPercent float64 `json:"warn_percent" yaml:"warn_percent"`
+	CritPercent float64 `json:"crit_percent" yaml:"crit_percent"`
+}
+
 // Defaults returns a Config with sensible defaults for self-hosted mode.
 func Defaults() Config {
 	return Config{
@@ -88,6 +97,10 @@ func Defaults() Config {
 			MaxOpenConns:           10,
 			MaxIdleConns:           5,
 			ConnMaxLifetimeSeconds: 300,
+		},
+		Disk: DiskConfig{
+			WarnPercent: 80,
+			CritPercent: 90,
 		},
 		Auth: AuthConfig{
 			SessionTTLMinutes: 1440, // 24 hours
@@ -139,6 +152,16 @@ func (c *Config) Validate() error {
 		errs = append(errs, "database.dsn must not be empty")
 	}
 
+	if c.Disk.WarnPercent <= 0 || c.Disk.WarnPercent >= 100 {
+		errs = append(errs, "disk.warn_percent must be between 1 and 99")
+	}
+	if c.Disk.CritPercent <= 0 || c.Disk.CritPercent > 100 {
+		errs = append(errs, "disk.crit_percent must be between 1 and 100")
+	}
+	if c.Disk.WarnPercent >= c.Disk.CritPercent {
+		errs = append(errs, "disk.warn_percent must be lower than disk.crit_percent")
+	}
+
 	if len(errs) > 0 {
 		return fmt.Errorf("config validation failed:\n  - %s", strings.Join(errs, "\n  - "))
 	}
@@ -163,6 +186,16 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("RAZAD_DATA_DIR"); v != "" {
 		c.DataDir = v
+	}
+	if v := os.Getenv("RAZAD_DISK_WARN_PERCENT"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			c.Disk.WarnPercent = f
+		}
+	}
+	if v := os.Getenv("RAZAD_DISK_CRIT_PERCENT"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			c.Disk.CritPercent = f
+		}
 	}
 	if v := os.Getenv("RAZAD_ALLOWED_ORIGINS"); v != "" {
 		c.AllowedOrigins = c.AllowedOrigins[:0]

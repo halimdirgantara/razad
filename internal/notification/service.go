@@ -148,6 +148,41 @@ func (s *Service) NotifyDeployFailed(appName, appID, deploymentID, pesan string)
 	})
 }
 
+// NotifyDiskWarning reports a volume that crossed a threshold.
+func (s *Service) NotifyDiskWarning(level string, persen, warnPersen, critPersen float64, sisa, total uint64) {
+	status := "hampir penuh"
+	if level == "crit" {
+		status = "kritis"
+	}
+	s.Notify(Payload{
+		Event: EventDiskWarning,
+		Title: "Kapasitas disk " + status,
+		Message: fmt.Sprintf(
+			"Volume data terpakai %.1f%% (peringatan %.0f%%, kritis %.0f%%); sisa %s dari %s.",
+			persen, warnPersen, critPersen, fmtBytes(sisa), fmtBytes(total),
+		),
+		At: s.now().UTC(),
+	})
+}
+
+func fmtBytes(n uint64) string {
+	const (
+		kb = 1024
+		mb = kb * 1024
+		gb = mb * 1024
+	)
+	switch {
+	case n >= gb:
+		return fmt.Sprintf("%.2f GB", float64(n)/float64(gb))
+	case n >= mb:
+		return fmt.Sprintf("%.1f MB", float64(n)/float64(mb))
+	case n >= kb:
+		return fmt.Sprintf("%.1f KB", float64(n)/float64(kb))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
 func (s *Service) kirim(ch Channel, tujuan string, p Payload) error {
 	body, err := bangunBody(ch.Kind, p)
 	if err != nil {
