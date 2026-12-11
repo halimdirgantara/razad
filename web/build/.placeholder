@@ -1,0 +1,2 @@
+This file only exists so go:embed finds a non-empty web/build in a fresh clone.
+Run `make web` (or `cd web && npm run build`) to produce the real UI.
