@@ -135,6 +135,19 @@ func (s *Service) NotifyJobFailed(nama, kind, pesan string) {
 	})
 }
 
+// NotifyDeployFailed is the hook the app service calls when a deploy fails.
+func (s *Service) NotifyDeployFailed(appName, appID, deploymentID, pesan string) {
+	s.Notify(Payload{
+		Event:   EventDeployFailed,
+		Title:   fmt.Sprintf("Deploy gagal: %s", appName),
+		Message: pesan,
+		App:     appName,
+		Deploy:  deploymentID,
+		Error:   pesan,
+		At:      s.now().UTC(),
+	})
+}
+
 func (s *Service) kirim(ch Channel, tujuan string, p Payload) error {
 	body, err := bangunBody(ch.Kind, p)
 	if err != nil {

@@ -29,6 +29,11 @@ type Config struct {
 	// DataDir is the base data directory (typically /var/lib/razad).
 	DataDir string `json:"data_dir" yaml:"data_dir"`
 
+	// AllowedOrigins lists extra origins (scheme://host[:port]) allowed to open
+	// the WebSocket. Same-host requests are always allowed; this is for the
+	// panel served from another origin, such as a dev server on :5173.
+	AllowedOrigins []string `json:"allowed_origins" yaml:"allowed_origins"`
+
 	// Database holds database connection configuration.
 	Database DatabaseConfig `json:"database" yaml:"database"`
 
@@ -72,16 +77,16 @@ type AuthConfig struct {
 // Defaults returns a Config with sensible defaults for self-hosted mode.
 func Defaults() Config {
 	return Config{
-		Debug:  false,
-		Mode:   "self-hosted",
-		Port:   8080,
-		Host:   "127.0.0.1",
+		Debug:   false,
+		Mode:    "self-hosted",
+		Port:    8080,
+		Host:    "127.0.0.1",
 		DataDir: "/var/lib/razad",
 		Database: DatabaseConfig{
 			Driver:                 "sqlite3",
 			DSN:                    "",
-			MaxOpenConns:          10,
-			MaxIdleConns:          5,
+			MaxOpenConns:           10,
+			MaxIdleConns:           5,
 			ConnMaxLifetimeSeconds: 300,
 		},
 		Auth: AuthConfig{
@@ -158,6 +163,14 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("RAZAD_DATA_DIR"); v != "" {
 		c.DataDir = v
+	}
+	if v := os.Getenv("RAZAD_ALLOWED_ORIGINS"); v != "" {
+		c.AllowedOrigins = c.AllowedOrigins[:0]
+		for _, asal := range strings.Split(v, ",") {
+			if asal = strings.TrimSpace(asal); asal != "" {
+				c.AllowedOrigins = append(c.AllowedOrigins, asal)
+			}
+		}
 	}
 	if v := os.Getenv("RAZAD_DB_DRIVER"); v != "" {
 		c.Database.Driver = v

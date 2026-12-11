@@ -29,6 +29,9 @@ All notable changes to Razad will be documented in this file.
 - A `Notifications` page in the panel lists channels with their masked URL, subscription, last delivery status, and actions to send a test, pause, or delete one.
 
 ### Changed
+- Login is throttled: five wrong passwords for one client address and account within five minutes now answer `429` with `Retry-After`, and a successful login clears the counter. The key ignores `X-Forwarded-For`, which is spoofable.
+- The WebSocket handshake rejects cross-origin requests: same host and scheme pass (scheme read from `X-Forwarded-Proto` behind a proxy), as do non-browser clients without an `Origin` header, and `RAZAD_ALLOWED_ORIGINS` lists extra origins such as a dev panel on `http://localhost:5173`.
+- Deploy failures now emit a `deploy_failed` event to notification channels, and a channel can subscribe to several events (job failures, deploy failures).
 - The daemon binds the port before it logs `listening` or starts the scheduler. A second instance now exits `1` with `cannot listen … another razad daemon may own this port`, instead of announcing a listener it does not have and briefly running a second scheduler over the same data directory.
 - `npm run build` rewrites the tracked `web/build/.placeholder` after `vite build`, so building the panel no longer leaves a deleted file in `git status`.
 - Run history is now a proper listing: `GET /api/v1/jobs/{id}/runs` accepts `status`, `since`, `limit`, and `offset`, and answers `{runs, total, limit, offset}` so the panel can show "11–20 of 63" without a second call. The Jobs page gained status, period, and rows-per-page controls plus a Previous/Next pager; changing a filter returns to page one.

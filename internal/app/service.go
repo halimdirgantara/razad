@@ -36,12 +36,13 @@ type LogStreamer interface {
 
 // Service handles app management business logic.
 type Service struct {
-	repo       *Repository
-	proc       process.Runner
-	enc        *crypto.Encrypter
-	audit      *audit.Service
-	dataDir    string
-	logStreams LogStreamer
+	repo         *Repository
+	proc         process.Runner
+	enc          *crypto.Encrypter
+	audit        *audit.Service
+	dataDir      string
+	logStreams   LogStreamer
+	deployFailed func(appID, appName, deploymentID, message string)
 }
 
 // NewService creates an app service.
@@ -57,6 +58,12 @@ func NewService(repo *Repository, proc process.Runner, enc *crypto.Encrypter, da
 // SetAuditor attaches an audit recorder to the service.
 func (s *Service) SetAuditor(auditor *audit.Service) {
 	s.audit = auditor
+}
+
+// SetDeployFailureHook registers what to do when a deploy fails. The hook runs
+// in its own goroutine so notifications never delay the deploy response.
+func (s *Service) SetDeployFailureHook(f func(appID, appName, deploymentID, message string)) {
+	s.deployFailed = f
 }
 
 // SetLogStreamer attaches a log streamer to the service.
@@ -300,6 +307,14 @@ func (s *Service) verifyStarted(ctx context.Context, appID string) error {
 func (s *Service) failDeployment(appID, deploymentID, message string) error {
 	_ = s.repo.UpdateDeploymentStatus(deploymentID, "failed", message)
 	_ = s.repo.UpdateStatus(appID, "failed")
+
+	if hook := s.deployFailed; hook != nil {
+		nama, err := s.repo.NameByID(appID)
+		if err != nil {
+			nama = appID
+		}
+		go hook(appID, nama, deploymentID, message)
+	}
 	return fmt.Errorf("app: deploy failed: %s", message)
 }
 

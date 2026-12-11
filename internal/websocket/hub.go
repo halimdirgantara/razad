@@ -7,20 +7,50 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
 	gws "github.com/gorilla/websocket"
 )
 
-var upgrader = gws.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	// TODO: restrict to configured allowed origins in production
-	CheckOrigin: func(r *http.Request) bool { return true },
-	Error: func(w http.ResponseWriter, r *http.Request, status int, reason error) {
-		http.Error(w, reason.Error(), status)
-	},
+// asalDiizinkan rejects cross-site WebSocket handshakes. Same-host requests and
+// clients without an Origin header (curl, tests) pass; anything else must be
+// listed in allowedOrigins, which is how a dev panel on another port works.
+func asalDiizinkan(r *http.Request, allowedOrigins []string) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	for _, izin := range allowedOrigins {
+		if strings.EqualFold(strings.TrimRight(izin, "/"), strings.TrimRight(origin, "/")) {
+			return true
+		}
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	skema := "http"
+	if r.TLS != nil {
+		skema = "https"
+	}
+	if maju := r.Header.Get("X-Forwarded-Proto"); maju != "" {
+		skema = strings.ToLower(maju)
+	}
+	return strings.EqualFold(u.Host, r.Host) && strings.EqualFold(u.Scheme, skema)
+}
+
+func newUpgrader(allowedOrigins []string) gws.Upgrader {
+	return gws.Upgrader{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 1024,
+		CheckOrigin:     func(r *http.Request) bool { return asalDiizinkan(r, allowedOrigins) },
+		Error: func(w http.ResponseWriter, r *http.Request, status int, reason error) {
+			http.Error(w, reason.Error(), status)
+		},
+	}
 }
 
 // Message is a generic WebSocket message.
@@ -31,23 +61,26 @@ type Message struct {
 
 // Client represents a single WebSocket connection.
 type Client struct {
-	hub    *Hub
-	conn   *gws.Conn
-	send   chan []byte
-	appID  string // empty = all apps
-	done   chan struct{}
+	hub   *Hub
+	conn  *gws.Conn
+	send  chan []byte
+	appID string // empty = all apps
+	done  chan struct{}
 }
 
 // Hub manages all active WebSocket connections and message routing.
 type Hub struct {
-	mu      sync.RWMutex
-	clients map[*Client]bool
+	mu       sync.RWMutex
+	clients  map[*Client]bool
+	upgrader gws.Upgrader
 }
 
-// NewHub creates a new WebSocket hub.
-func NewHub() *Hub {
+// NewHub creates a new WebSocket hub. Requests from another origin are only
+// accepted when that origin is listed.
+func NewHub(allowedOrigins ...string) *Hub {
 	return &Hub{
-		clients: make(map[*Client]bool),
+		clients:  make(map[*Client]bool),
+		upgrader: newUpgrader(allowedOrigins),
 	}
 }
 
@@ -59,7 +92,7 @@ func (h *Hub) HandleConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Debug("websocket: handler entry", "path", r.URL.Path, "writer", fmt.Sprintf("%T", w), "hijacker", hasHijacker)
 
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		slog.Warn("websocket: upgrade failed", "error", err)
 		http.Error(w, "websocket upgrade failed: "+err.Error(), http.StatusInternalServerError)

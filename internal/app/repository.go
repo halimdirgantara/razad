@@ -282,6 +282,17 @@ func (r *Repository) CreateForUser(userID, projectID, name, gitURL, runtime, sta
 }
 
 // FindByIDForUser retrieves an app by ID for an authorized user.
+// NameByID returns an app's name without a user scope; it is used for log and
+// notification text where the caller already holds an internal app id.
+func (r *Repository) NameByID(id string) (string, error) {
+	var nama string
+	err := r.db.QueryRow(`SELECT name FROM apps WHERE id = ?`, id).Scan(&nama)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return nama, err
+}
+
 func (r *Repository) FindByIDForUser(userID, id string) (*domain.App, error) {
 	row := r.db.QueryRow(
 		`SELECT `+appColumns+`

@@ -11,11 +11,12 @@ const (
 
 // Event names a channel can subscribe to.
 const (
-	EventJobFailed = "job_failed"
+	EventJobFailed    = "job_failed"
+	EventDeployFailed = "deploy_failed"
 )
 
 // Events lists the events the daemon can emit today.
-var Events = []string{EventJobFailed}
+var Events = []string{EventJobFailed, EventDeployFailed}
 
 // Channel is one outbound webhook. URL is never serialised; only Hint is.
 type Channel struct {
@@ -37,6 +38,8 @@ type Payload struct {
 	Message string    `json:"message"`
 	Job     string    `json:"job,omitempty"`
 	JobKind string    `json:"job_kind,omitempty"`
+	App     string    `json:"app,omitempty"`
+	Deploy  string    `json:"deployment_id,omitempty"`
 	Error   string    `json:"error,omitempty"`
 	At      time.Time `json:"at"`
 }

@@ -2,17 +2,37 @@ package auth
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 )
 
 // Handler exposes auth-related HTTP endpoints.
 type Handler struct {
-	svc *Service
+	svc     *Service
+	limiter *Limiter
 }
 
-// NewHandler creates an auth HTTP handler.
+// NewHandler creates an auth HTTP handler. Login attempts are throttled per
+// client address and account: five wrong passwords in five minutes.
 func NewHandler(svc *Service) *Handler {
-	return &Handler{svc: svc}
+	return &Handler{svc: svc, limiter: NewLimiter(5, 5*time.Minute)}
+}
+
+// SetLimiter replaces the throttle, used by tests to keep windows short.
+func (h *Handler) SetLimiter(l *Limiter) { h.limiter = l }
+
+// kunciLimiter memakai alamat klien, bukan X-Forwarded-For: header itu bisa
+// dipalsukan sehingga batasnya justru mudah dilewati.
+func kunciLimiter(r *http.Request, email string) string {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	return strings.ToLower(ip + "|" + email)
 }
 
 // Login handles POST /api/v1/auth/login.
@@ -33,11 +53,25 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	kunci := kunciLimiter(r, req.Email)
+	if boleh, tunggu := h.limiter.Allow(kunci); !boleh {
+		detik := int(tunggu.Seconds())
+		if detik < 1 {
+			detik = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(detik))
+		writeError(w, http.StatusTooManyRequests, "too_many_attempts",
+			fmt.Sprintf("too many failed attempts, try again in %d seconds", detik))
+		return
+	}
+
 	resp, err := h.svc.Login(req.Email, req.Password)
 	if err != nil {
+		h.limiter.Fail(kunci)
 		writeError(w, http.StatusUnauthorized, "auth_failed", "invalid email or password")
 		return
 	}
+	h.limiter.Reset(kunci)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)

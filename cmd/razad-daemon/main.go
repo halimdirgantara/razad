@@ -151,7 +151,7 @@ func main() {
 	healthCollector := server.NewCollector(cfg.DataDir)
 
 	// --- WebSocket Hub ---
-	wsHub := websocketpkg.NewHub()
+	wsHub := websocketpkg.NewHub(cfg.AllowedOrigins...)
 	logStreamer := observability.NewLogStreamer(wsHub, cfg.DataDir)
 
 	// --- App ---
@@ -197,6 +197,9 @@ func main() {
 	jobRepo := job.NewRepository(db)
 	jobSvc := job.NewService(jobRepo)
 	notifSvc := notification.NewService(notification.NewRepository(db), enc)
+	appSvc.SetDeployFailureHook(func(appID, appName, deploymentID, pesan string) {
+		notifSvc.NotifyDeployFailed(appName, appID, deploymentID, pesan)
+	})
 	// Run failures go out to every subscribed channel without blocking the tick.
 	jobSvc.SetFailureHook(func(j job.Job, err error) {
 		notifSvc.NotifyJobFailed(j.Name, j.Kind, err.Error())
