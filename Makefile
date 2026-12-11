@@ -1,4 +1,4 @@
-.PHONY: build run dev test test-integration test-e2e lint fmt clean
+.PHONY: build web run dev test test-integration test-e2e lint fmt clean
 
 # Binary name
 BINARY ?= razad-daemon
@@ -11,10 +11,15 @@ GOFLAGS ?= -ldflags="-X main.Version=$(VERSION)"
 CGO_ENABLED ?= 1
 MODULE = github.com/razad/razad
 
-# Build the daemon binary
-build:
+# Build the daemon binary. The UI is embedded, so the frontend is built first;
+# a clone without node_modules still compiles thanks to web/build/.placeholder.
+build: web
 	@mkdir -p $(BUILD_DIR)
 	$(GO) build $(GOFLAGS) -o $(BUILD_DIR)/$(BINARY) ./cmd/razad-daemon/
+
+# Build the embedded frontend
+web:
+	cd web && npm ci --silent && npm run build
 
 # Run the daemon locally
 run: build

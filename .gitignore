@@ -16,7 +16,8 @@ vendor/
 
 # SvelteKit / Node
 web/node_modules/
-web/build/
+web/build/*
+!web/build/.placeholder
 web/.svelte-kit/
 web/.vite/
 web/package-lock.json
