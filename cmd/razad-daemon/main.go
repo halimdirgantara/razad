@@ -453,14 +453,24 @@ func main() {
 	done := make(chan os.Signal, 1)
 	signal.Notify(done, os.Interrupt, syscall.SIGTERM)
 
+	// Bind before announcing or starting the scheduler: "listening" must mean
+	// the socket is ours, and a port clash must not start a second set of jobs
+	// against the same data directory.
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		slog.Error("cannot listen", "addr", addr, "error", err,
+			"hint", "another razad daemon may own this port; check with `ss -ltnp` or pick a free RAZAD_PORT")
+		os.Exit(1)
+	}
+	slog.Info("listening", "addr", ln.Addr().String())
+
 	// Background jobs tick independently of HTTP traffic.
 	jobCtx, stopJobs := context.WithCancel(context.Background())
 	scheduler := job.NewScheduler(jobSvc, 30*time.Second, slog.Default())
 	scheduler.Start(jobCtx)
 
 	go func() {
-		slog.Info("listening", "addr", addr)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			slog.Error("server error", "error", err)
 			os.Exit(1)
 		}
