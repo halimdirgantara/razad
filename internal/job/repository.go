@@ -186,18 +186,45 @@ func (r *Repository) FinishRun(runID, status, output, errMsg string) error {
 	return nil
 }
 
-// ListRuns returns the most recent runs for a job.
-func (r *Repository) ListRuns(jobID string, limit int) ([]Run, error) {
+// RunFilter narrows a run history query. Zero values mean "no filter".
+type RunFilter struct {
+	Status string    // running, success, failed
+	Since  time.Time // only runs started at or after this time
+}
+
+// ListRuns returns one page of runs for a job plus the total that matches the
+// filter, so the caller can render "11-20 of 63" without a second round trip.
+func (r *Repository) ListRuns(jobID string, f RunFilter, limit, offset int) ([]Run, int, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	where := "job_id = ?"
+	args := []any{jobID}
+	if f.Status != "" {
+		where += " AND status = ?"
+		args = append(args, f.Status)
+	}
+	if !f.Since.IsZero() {
+		where += " AND started_at >= ?"
+		args = append(args, f.Since.Unix())
+	}
+
+	var total int
+	if err := r.db.QueryRow(`SELECT COUNT(*) FROM job_runs WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("job: count runs: %w", err)
+	}
+
 	rows, err := r.db.Query(
 		`SELECT id, job_id, status, started_at, finished_at, output, error
-		 FROM job_runs WHERE job_id = ? ORDER BY started_at DESC LIMIT ?`,
-		jobID, limit,
+		 FROM job_runs WHERE `+where+` ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?`,
+		append(args, limit, offset)...,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("job: list runs: %w", err)
+		return nil, 0, fmt.Errorf("job: list runs: %w", err)
 	}
 	defer rows.Close()
 
@@ -208,7 +235,7 @@ func (r *Repository) ListRuns(jobID string, limit int) ([]Run, error) {
 		var finished sql.NullInt64
 		var output, errMsg sql.NullString
 		if err := rows.Scan(&run.ID, &run.JobID, &run.Status, &startedUnix, &finished, &output, &errMsg); err != nil {
-			return nil, fmt.Errorf("job: scan run: %w", err)
+			return nil, 0, fmt.Errorf("job: scan run: %w", err)
 		}
 		run.StartedAt = time.Unix(startedUnix, 0).UTC()
 		if finished.Valid {
@@ -219,7 +246,7 @@ func (r *Repository) ListRuns(jobID string, limit int) ([]Run, error) {
 		run.Error = errMsg.String
 		out = append(out, run)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 type rowScanner interface {

@@ -25,7 +25,7 @@ type Store interface {
 	Delete(id string) error
 	StartRun(jobID string) (*Run, error)
 	FinishRun(runID, status, output, errMsg string) error
-	ListRuns(jobID string, limit int) ([]Run, error)
+	ListRuns(jobID string, f RunFilter, limit, offset int) ([]Run, int, error)
 }
 
 // MinInterval keeps a typo from turning into a busy loop.
@@ -122,12 +122,43 @@ func (s *Service) SetEnabled(id string, enabled bool) error {
 // Delete removes a job.
 func (s *Service) Delete(id string) error { return s.store.Delete(id) }
 
-// Runs returns a job's run history.
-func (s *Service) Runs(id string, limit int) ([]Run, error) {
+// RunsPage is one page of run history plus the count behind it.
+type RunsPage struct {
+	Runs   []Run `json:"runs"`
+	Total  int   `json:"total"`
+	Limit  int   `json:"limit"`
+	Offset int   `json:"offset"`
+}
+
+// MaxPageSize caps a single page so the panel cannot ask for everything.
+const MaxPageSize = 100
+
+// Runs returns a filtered, paginated slice of a job's run history.
+func (s *Service) Runs(id string, f RunFilter, limit, offset int) (*RunsPage, error) {
 	if _, err := s.store.FindByID(id); err != nil {
 		return nil, err
 	}
-	return s.store.ListRuns(id, limit)
+	if f.Status != "" && f.Status != "running" && f.Status != "success" && f.Status != "failed" {
+		return nil, fmt.Errorf("job: unknown status %q", f.Status)
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > MaxPageSize {
+		limit = MaxPageSize
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	runs, total, err := s.store.ListRuns(id, f, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	if runs == nil {
+		runs = []Run{}
+	}
+	return &RunsPage{Runs: runs, Total: total, Limit: limit, Offset: offset}, nil
 }
 
 // RunNow executes a job immediately, regardless of its schedule, and pushes its

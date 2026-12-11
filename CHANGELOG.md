@@ -22,6 +22,7 @@ All notable changes to Razad will be documented in this file.
 - A `Jobs` page in the panel: each job shows its kind, interval, state, last and next run, with run-now, pause/resume, delete, and an expandable run history. The create form only offers kinds that do not have a schedule yet, because the daemon keeps one schedule per kind.
 
 ### Changed
+- Run history is now a proper listing: `GET /api/v1/jobs/{id}/runs` accepts `status`, `since`, `limit`, and `offset`, and answers `{runs, total, limit, offset}` so the panel can show "11–20 of 63" without a second call. The Jobs page gained status, period, and rows-per-page controls plus a Previous/Next pager; changing a filter returns to page one.
 - Scheduling a second job for a kind that already has one now answers `409 job_exists` instead of failing on the database's unique index, and the panel hides such kinds from the form.
 - The panel's API client supports `PATCH` and treats an empty `204` response as success instead of throwing on `.json()`.
 - The active organization is resolved per request: `X-Org-Id` when the user is a member, otherwise the user's first organization. Before this, project and domain handlers always answered `missing_org` because nothing populated the request context.

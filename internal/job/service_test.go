@@ -105,14 +105,31 @@ func (f *fakeStore) FinishRun(runID, status, output, errMsg string) error {
 	return nil
 }
 
-func (f *fakeStore) ListRuns(jobID string, limit int) ([]Run, error) {
-	var out []Run
-	for _, r := range f.runs {
-		if r.JobID == jobID {
-			out = append(out, r)
+func (f *fakeStore) ListRuns(jobID string, filter RunFilter, limit, offset int) ([]Run, int, error) {
+	var cocok []Run
+	// Simulasikan urutan terbaru dulu, seperti SQL.
+	for i := len(f.runs) - 1; i >= 0; i-- {
+		r := f.runs[i]
+		if r.JobID != jobID {
+			continue
 		}
+		if filter.Status != "" && r.Status != filter.Status {
+			continue
+		}
+		if !filter.Since.IsZero() && r.StartedAt.Before(filter.Since) {
+			continue
+		}
+		cocok = append(cocok, r)
 	}
-	return out, nil
+	total := len(cocok)
+	if offset > total {
+		offset = total
+	}
+	akhir := offset + limit
+	if akhir > total {
+		akhir = total
+	}
+	return cocok[offset:akhir], total, nil
 }
 
 func storeDenganJob(t *testing.T, kind string, nextRun time.Time) (*Service, *fakeStore, Job) {
@@ -265,5 +282,76 @@ func TestCreateMenolakKindGanda(t *testing.T) {
 
 	if _, err := svc.Create("Retensi lain", "retensi", 3600); !errors.Is(err, ErrDuplicateKind) {
 		t.Fatalf("mau ErrDuplicateKind, dapat %v", err)
+	}
+}
+
+func isiRun(store *fakeStore, jobID string, jumlah int, gagalTiap int) {
+	for i := 1; i <= jumlah; i++ {
+		status := "success"
+		if gagalTiap > 0 && i%gagalTiap == 0 {
+			status = "failed"
+		}
+		store.runs = append(store.runs, Run{
+			ID:        "run-uji-" + string(rune('a'+i)),
+			JobID:     jobID,
+			Status:    status,
+			StartedAt: time.Now().Add(-time.Duration(jumlah-i) * time.Minute),
+		})
+	}
+}
+
+func TestRunsFilterStatus(t *testing.T) {
+	svc, store, j := storeDenganJob(t, "uji", time.Now().Add(time.Hour))
+	isiRun(store, j.ID, 6, 3) // 4 sukses, 2 gagal
+
+	halaman, err := svc.Runs(j.ID, RunFilter{Status: "failed"}, 2, 0)
+	if err != nil {
+		t.Fatalf("runs: %v", err)
+	}
+	if halaman.Total != 2 {
+		t.Errorf("total gagal: %d, mau 2", halaman.Total)
+	}
+	if len(halaman.Runs) != 2 {
+		t.Fatalf("jumlah baris: %d, mau 2", len(halaman.Runs))
+	}
+	for _, r := range halaman.Runs {
+		if r.Status != "failed" {
+			t.Errorf("status ikut masuk: %s", r.Status)
+		}
+	}
+}
+
+func TestRunsPaginasi(t *testing.T) {
+	svc, store, j := storeDenganJob(t, "uji", time.Now().Add(time.Hour))
+	isiRun(store, j.ID, 5, 0)
+
+	halaman, err := svc.Runs(j.ID, RunFilter{}, 2, 2)
+	if err != nil {
+		t.Fatalf("runs: %v", err)
+	}
+	if halaman.Total != 5 {
+		t.Errorf("total: %d, mau 5", halaman.Total)
+	}
+	if len(halaman.Runs) != 2 {
+		t.Errorf("baris halaman: %d, mau 2", len(halaman.Runs))
+	}
+	if halaman.Offset != 2 || halaman.Limit != 2 {
+		t.Errorf("limit/offset: %d/%d", halaman.Limit, halaman.Offset)
+	}
+
+	// Halaman terakhir tidak boleh melebihi total.
+	akhir, err := svc.Runs(j.ID, RunFilter{}, 10, 4)
+	if err != nil {
+		t.Fatalf("runs akhir: %v", err)
+	}
+	if len(akhir.Runs) != 1 {
+		t.Errorf("sisa baris: %d, mau 1", len(akhir.Runs))
+	}
+}
+
+func TestRunsStatusTakDikenal(t *testing.T) {
+	svc, _, j := storeDenganJob(t, "uji", time.Now().Add(time.Hour))
+	if _, err := svc.Runs(j.ID, RunFilter{Status: "aneh"}, 10, 0); err == nil {
+		t.Fatal("mau error untuk status tak dikenal")
 	}
 }

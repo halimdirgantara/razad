@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/razad/razad/internal/api"
 )
@@ -119,18 +120,37 @@ func (h *Handler) Item(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, status, run)
 
 	case sisa == "/runs" && r.Method == http.MethodGet:
-		limit := 20
-		if v := r.URL.Query().Get("limit"); v != "" {
+		q := r.URL.Query()
+		f := RunFilter{Status: q.Get("status")}
+		if v := q.Get("since"); v != "" {
+			detik, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || detik < 0 {
+				api.WriteError(w, http.StatusBadRequest, "invalid_request", "since must be a unix timestamp")
+				return
+			}
+			f.Since = time.Unix(detik, 0).UTC()
+		}
+		limit, offset := 20, 0
+		if v := q.Get("limit"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil {
 				limit = n
 			}
 		}
-		runs, err := h.svc.Runs(id, limit)
+		if v := q.Get("offset"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				offset = n
+			}
+		}
+		halaman, err := h.svc.Runs(id, f, limit, offset)
 		if err != nil {
-			h.tulisError(w, err)
+			if errors.Is(err, ErrNotFound) {
+				h.tulisError(w, err)
+				return
+			}
+			api.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-		api.WriteJSON(w, http.StatusOK, runs)
+		api.WriteJSON(w, http.StatusOK, halaman)
 
 	default:
 		api.WriteError(w, http.StatusNotFound, "not_found", "unknown job path")

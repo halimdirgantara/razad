@@ -49,8 +49,14 @@
 	let success = $state('');
 	let busyId = $state('');
 
+	type RunsPage = { runs: Run[]; total: number; limit: number; offset: number };
+	type RiwayatFilter = { status: string; since: string; limit: number; offset: number };
+
+	const FILTER_AWAL: RiwayatFilter = { status: '', since: '0', limit: 10, offset: 0 };
+
 	let riwayatBuka = $state<Record<string, boolean>>({});
-	let riwayat = $state<Record<string, Run[]>>({});
+	let riwayatHalaman = $state<Record<string, RunsPage>>({});
+	let riwayatFilter = $state<Record<string, RiwayatFilter>>({});
 	let riwayatMuat = $state<Record<string, boolean>>({});
 
 	let namaBaru = $state('');
@@ -109,15 +115,25 @@
 		}
 	}
 
-	async function muatRiwayat(id: string) {
+	async function muatRiwayat(id: string, ubah: Partial<RiwayatFilter> = {}) {
+		const saat: RiwayatFilter = { ...(riwayatFilter[id] ?? FILTER_AWAL), ...ubah };
+		riwayatFilter = { ...riwayatFilter, [id]: saat };
 		riwayatMuat = { ...riwayatMuat, [id]: true };
+
+		const q = new URLSearchParams({ limit: String(saat.limit), offset: String(saat.offset) });
+		if (saat.status) q.set('status', saat.status);
+		if (saat.since !== '0') q.set('since', saat.since);
+
 		try {
-			const res = await api.get<Run[]>(`/jobs/${id}/runs?limit=10`);
+			const res = await api.get<RunsPage>(`/jobs/${id}/runs?${q.toString()}`);
 			if (res.data) {
-				riwayat = { ...riwayat, [id]: res.data };
+				riwayatHalaman = { ...riwayatHalaman, [id]: res.data };
+				error = '';
 			} else {
 				error = res.error?.message ?? 'Failed to load run history';
 			}
+		} catch {
+			error = 'Cannot reach daemon';
 		} finally {
 			riwayatMuat = { ...riwayatMuat, [id]: false };
 		}
@@ -126,9 +142,27 @@
 	async function toggleRiwayat(id: string) {
 		const buka = !riwayatBuka[id];
 		riwayatBuka = { ...riwayatBuka, [id]: buka };
-		if (buka && !riwayat[id]) {
-			await muatRiwayat(id);
+		if (buka) {
+			await muatRiwayat(id, { offset: 0 });
 		}
+	}
+
+	function filterRiwayat(id: string, ubah: Partial<RiwayatFilter>) {
+		// Setiap perubahan filter kembali ke halaman pertama.
+		return muatRiwayat(id, { ...ubah, offset: 0 });
+	}
+
+	function sejakUnix(pilihan: string) {
+		if (pilihan === '1d') return String(Math.floor(Date.now() / 1000) - 86400);
+		if (pilihan === '7d') return String(Math.floor(Date.now() / 1000) - 7 * 86400);
+		return '0';
+	}
+
+	function rentangHalaman(halaman: RunsPage) {
+		if (halaman.total === 0) return '0 of 0';
+		const dari = halaman.offset + 1;
+		const sampai = Math.min(halaman.offset + halaman.runs.length, halaman.total);
+		return `${dari}–${sampai} of ${halaman.total}`;
 	}
 
 	async function jalankanSekarang(job: Job) {
@@ -148,7 +182,7 @@
 				error = `${job.name} failed: ${run.error || 'unknown error'}`;
 			}
 			await muatJob();
-			if (riwayatBuka[job.id]) await muatRiwayat(job.id);
+			if (riwayatBuka[job.id]) await muatRiwayat(job.id, { offset: 0 });
 		} catch {
 			error = 'Cannot reach daemon';
 		} finally {
@@ -288,23 +322,99 @@
 						</div>
 
 						{#if riwayatBuka[job.id]}
+							{@const saat = riwayatFilter[job.id] ?? FILTER_AWAL}
+							{@const halaman = riwayatHalaman[job.id]}
 							<div class="riwayat">
+								<div class="riwayat-alat">
+									<label class="filter">
+										<span>Status</span>
+										<select
+											value={saat.status}
+											onchange={(e) => filterRiwayat(job.id, { status: e.currentTarget.value })}
+										>
+											<option value="">All</option>
+											<option value="success">Success</option>
+											<option value="failed">Failed</option>
+											<option value="running">Running</option>
+										</select>
+									</label>
+									<label class="filter">
+										<span>Period</span>
+										<select
+											value={saat.since}
+											onchange={(e) => filterRiwayat(job.id, { since: sejakUnix(e.currentTarget.value) })}
+										>
+											<option value="0">All time</option>
+											<option value="1d">Last 24 hours</option>
+											<option value="7d">Last 7 days</option>
+										</select>
+									</label>
+									<label class="filter">
+										<span>Rows</span>
+										<select
+											value={saat.limit}
+											onchange={(e) =>
+												filterRiwayat(job.id, { limit: Number(e.currentTarget.value) })}
+										>
+											<option value={10}>10</option>
+											<option value={25}>25</option>
+											<option value={50}>50</option>
+										</select>
+									</label>
+								</div>
+
 								{#if riwayatMuat[job.id]}
 									<p class="text-muted meta">Loading history…</p>
-								{:else if (riwayat[job.id] ?? []).length === 0}
-									<p class="text-muted meta">This job has not run yet.</p>
+								{:else if !halaman || halaman.total === 0}
+									<p class="text-muted meta">
+										{saat.status || saat.since !== '0'
+											? 'No runs match this filter.'
+											: 'This job has not run yet.'}
+									</p>
 								{:else}
 									<ul>
-										{#each riwayat[job.id] as run (run.id)}
+										{#each halaman.runs as run (run.id)}
 											<li>
-												<span class="run-status" class:gagal={run.status !== 'success'}>{run.status}</span>
+												<span class="run-status" class:gagal={run.status === 'failed'}>
+													{run.status}
+												</span>
 												<span class="run-time">{formatWaktu(run.started_at)}</span>
 												<span class="run-output">
-													{run.status === 'success' ? run.output || 'done' : run.error || 'failed'}
+													{run.status === 'success'
+														? run.output || 'done'
+														: run.error || (run.status === 'running' ? 'still running' : 'failed')}
 												</span>
 											</li>
 										{/each}
 									</ul>
+
+									<div class="pager">
+										<span class="text-muted meta">{rentangHalaman(halaman)}</span>
+										<div class="pager-tombol">
+											<Button
+												variant="ghost"
+												size="sm"
+												disabled={halaman.offset === 0}
+												onclick={() =>
+													muatRiwayat(job.id, {
+														offset: Math.max(0, halaman.offset - halaman.limit)
+													})}
+											>
+												Previous
+											</Button>
+											<Button
+												variant="ghost"
+												size="sm"
+												disabled={halaman.offset + halaman.runs.length >= halaman.total}
+												onclick={() =>
+													muatRiwayat(job.id, {
+														offset: halaman.offset + halaman.limit
+													})}
+											>
+												Next
+											</Button>
+										</div>
+									</div>
 								{/if}
 							</div>
 						{/if}
@@ -455,6 +565,39 @@
 		margin-top: var(--space-3);
 		border-top: 1px solid var(--border);
 		padding-top: var(--space-3);
+	}
+	.riwayat-alat {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3);
+		margin-bottom: var(--space-3);
+	}
+	.filter {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+	}
+	.filter span {
+		font-size: var(--font-size-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--text-secondary);
+	}
+	.filter select {
+		padding: 0.25rem 0.5rem;
+		font-size: var(--font-size-sm);
+	}
+	.pager {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		margin-top: var(--space-3);
+	}
+	.pager-tombol {
+		display: flex;
+		gap: var(--space-2);
 	}
 	.riwayat ul {
 		list-style: none;
