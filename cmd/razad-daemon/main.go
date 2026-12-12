@@ -29,15 +29,18 @@ import (
 	"github.com/razad/razad/internal/deployments"
 	"github.com/razad/razad/internal/disk"
 	"github.com/razad/razad/internal/domains"
+	"github.com/razad/razad/internal/events"
 	"github.com/razad/razad/internal/install"
 	"github.com/razad/razad/internal/job"
 	"github.com/razad/razad/internal/notification"
 	"github.com/razad/razad/internal/observability"
 	"github.com/razad/razad/internal/org"
+	"github.com/razad/razad/internal/policies"
 	"github.com/razad/razad/internal/process"
 	"github.com/razad/razad/internal/projects"
 	"github.com/razad/razad/internal/proxy"
 	"github.com/razad/razad/internal/server"
+	"github.com/razad/razad/internal/services"
 	"github.com/razad/razad/internal/settings"
 	"github.com/razad/razad/internal/ssl"
 	websocketpkg "github.com/razad/razad/internal/websocket"
@@ -290,6 +293,23 @@ func main() {
 
 	backupHandler := backup.NewHandler(backupSvc)
 	notifHandler := notification.NewHandler(notifSvc)
+
+	eventsHandler := events.NewHandler(auditSvc, appRepo, jobSvc)
+	servicesHandler := services.NewHandler(jobSvc, wsHub, logStreamer, notifSvc, services.Info{
+		Version:     Version,
+		Mode:        cfg.Mode,
+		Runner:      procRunnerCfg.Runner,
+		TickSeconds: int(job.TickInterval.Seconds()),
+		StartedAt:   startedAt,
+	})
+	policiesHandler := policies.NewHandler(policies.Info{
+		DiskWarnPercent:   cfg.Disk.WarnPercent,
+		DiskCritPercent:   cfg.Disk.CritPercent,
+		SessionTTLMinutes: cfg.Auth.SessionTTLMinutes,
+		AllowedOrigins:    cfg.AllowedOrigins,
+		AutoMigrate:       cfg.AutoMigrate,
+		Runner:            procRunnerCfg.Runner,
+	})
 	diskHandler := disk.NewHandler(diskSvc)
 	jobHandler := job.NewHandler(jobSvc)
 	// Defaults are created once; a fresh install gets both without setup.
@@ -336,6 +356,9 @@ func main() {
 	protected.HandleFunc("/api/v1/settings/sessions", settingsHandler.Sessions)
 	protected.HandleFunc("/api/v1/settings/sessions/", settingsHandler.Session)
 	protected.HandleFunc("/api/v1/system/info", settingsHandler.System)
+	protected.HandleFunc("/api/v1/system/services", servicesHandler.List)
+	protected.HandleFunc("/api/v1/events", eventsHandler.List)
+	protected.HandleFunc("/api/v1/policies", policiesHandler.List)
 	protected.Handle("/api/v1/orgs", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
@@ -586,7 +609,7 @@ func main() {
 
 	// Background jobs tick independently of HTTP traffic.
 	jobCtx, stopJobs := context.WithCancel(context.Background())
-	scheduler := job.NewScheduler(jobSvc, 30*time.Second, slog.Default())
+	scheduler := job.NewScheduler(jobSvc, job.TickInterval, slog.Default())
 	scheduler.Start(jobCtx)
 
 	go func() {

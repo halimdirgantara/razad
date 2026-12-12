@@ -5,6 +5,14 @@ import (
 	"time"
 )
 
+// DefaultMaxAttempts and DefaultWindow define the login throttle the daemon
+// enforces. Exported so the Policies page states the real numbers instead of
+// repeating them by hand.
+const (
+	DefaultMaxAttempts = 5
+	DefaultWindow      = 5 * time.Minute
+)
+
 // Limiter throttles password guessing per client address and account. It is
 // in-memory on purpose: one daemon owns the login endpoint, and a restart
 // clearing the counters is acceptable.

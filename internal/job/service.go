@@ -26,6 +26,8 @@ type Store interface {
 	StartRun(jobID string) (*Run, error)
 	FinishRun(runID, status, output, errMsg string) error
 	ListRuns(jobID string, f RunFilter, limit, offset int) ([]Run, int, error)
+	Stats() (Stats, error)
+	RecentRuns(limit int) ([]RunWithJob, error)
 }
 
 // MinInterval keeps a typo from turning into a busy loop.
@@ -119,6 +121,12 @@ func (s *Service) EnsureDefault(name, kind string, intervalSeconds int) (*Job, e
 
 // List returns every job.
 func (s *Service) List() ([]Job, error) { return s.store.List() }
+
+// Stats summarises the scheduler for the Services page.
+func (s *Service) Stats() (Stats, error) { return s.store.Stats() }
+
+// RecentRuns lists the newest runs across every schedule.
+func (s *Service) RecentRuns(limit int) ([]RunWithJob, error) { return s.store.RecentRuns(limit) }
 
 // Get returns a single job.
 func (s *Service) Get(id string) (*Job, error) { return s.store.FindByID(id) }

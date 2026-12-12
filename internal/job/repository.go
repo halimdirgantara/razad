@@ -270,3 +270,81 @@ func scanJob(row rowScanner) (*Job, error) {
 	}
 	return j, nil
 }
+
+// Stats summarises the scheduler in one query: how many schedules exist, how
+// many are enabled, when the next one is due, and when something last ran.
+type Stats struct {
+	Total   int
+	Enabled int
+	NextDue *time.Time
+	LastRun *time.Time
+}
+
+// Stats reads the scheduler summary.
+func (r *Repository) Stats() (Stats, error) {
+	var st Stats
+	var next, last sql.NullInt64
+
+	err := r.db.QueryRow(
+		`SELECT COUNT(*),
+		        COALESCE(SUM(enabled), 0),
+		        MIN(CASE WHEN enabled = 1 THEN next_run_at END),
+		        MAX(last_run_at)
+		 FROM background_jobs`).Scan(&st.Total, &st.Enabled, &next, &last)
+	if err != nil {
+		return st, fmt.Errorf("job: stats: %w", err)
+	}
+	if next.Valid {
+		t := time.Unix(next.Int64, 0).UTC()
+		st.NextDue = &t
+	}
+	if last.Valid {
+		t := time.Unix(last.Int64, 0).UTC()
+		st.LastRun = &t
+	}
+	return st, nil
+}
+
+// RunWithJob is a run together with the schedule it belongs to, so a
+// cross-job feed can say which kind ran without a second query per row.
+type RunWithJob struct {
+	Run
+	JobKind string
+	JobName string
+}
+
+// RecentRuns returns the newest runs across every schedule.
+func (r *Repository) RecentRuns(limit int) ([]RunWithJob, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := r.db.Query(
+		`SELECT r.id, r.job_id, r.status, r.started_at, r.finished_at,
+		        COALESCE(r.output, ''), COALESCE(r.error, ''), j.kind, j.name
+		 FROM job_runs r
+		 JOIN background_jobs j ON j.id = r.job_id
+		 ORDER BY r.started_at DESC, r.id DESC
+		 LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("job: recent runs: %w", err)
+	}
+	defer rows.Close()
+
+	hasil := make([]RunWithJob, 0, limit)
+	for rows.Next() {
+		var run RunWithJob
+		var mulai int64
+		var selesai sql.NullInt64
+		if err := rows.Scan(&run.ID, &run.JobID, &run.Status, &mulai, &selesai,
+			&run.Output, &run.Error, &run.JobKind, &run.JobName); err != nil {
+			return nil, fmt.Errorf("job: scan recent run: %w", err)
+		}
+		run.StartedAt = time.Unix(mulai, 0).UTC()
+		if selesai.Valid {
+			t := time.Unix(selesai.Int64, 0).UTC()
+			run.FinishedAt = &t
+		}
+		hasil = append(hasil, run)
+	}
+	return hasil, rows.Err()
+}

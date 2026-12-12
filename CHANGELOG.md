@@ -2,7 +2,18 @@
 
 All notable changes to Razad will be documented in this file.
 
-## Unreleased
+## [0.3.0] - 2026-12-12
+
+### Added
+- An Events feed that merges three sources into one chronological list: audit actions (scoped to the caller), deployments across the caller's apps, and background job runs. Each row carries a severity, the source, a link to the detail page, and the last line of output; `GET /api/v1/events?kind=&severity=&limit=` filters it.
+- A Services page that reports the daemon's own workers instead of a fake process list: uptime, goroutines, version, scheduler schedules enabled and next due, active log tailers, connected WebSocket clients, and notification channels enabled. `GET /api/v1/system/services`, refreshed every 15 seconds.
+- A Policies page listing the guardrails the daemon really enforces — login throttle (5 failures per 5 minutes), session TTL, WebSocket origin, disk thresholds, one schedule per job kind, minimum job interval, run-history page size, backup retention, offline-only restore, secrets at rest, tenant isolation, auto-migrate, and the process runner. `GET /api/v1/policies`; values come from config and from the constants the code uses, so the page cannot claim a rule the daemon does not run.
+- The sidebar version label now comes from `GET /api/v1/system/info` instead of a hardcoded `v0.1`.
+
+### Changed
+- `job.Service` exposes `Stats` and `RecentRuns` so the Services page and the event feed use one query each instead of loading every run.
+
+## [0.2.0] - 2026-12-12
 
 ### Added
 - A Settings page with real data instead of four placeholder cards: the profile (display name, email, organizations and role), a password change form, the sessions attached to the account with client label, address, open and expiry time, and a read-only Node card (version, mode, Go version, platform, uptime, port, data directory, database path, process runner, session TTL, disk thresholds).
@@ -81,4 +92,6 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.3.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.3.0
+[0.2.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.2.0
 [0.1.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.1.0

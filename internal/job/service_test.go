@@ -132,6 +132,40 @@ func (f *fakeStore) ListRuns(jobID string, filter RunFilter, limit, offset int) 
 	return cocok[offset:akhir], total, nil
 }
 
+func (f *fakeStore) Stats() (Stats, error) {
+	st := Stats{Total: len(f.jobs)}
+	for _, j := range f.jobs {
+		if j.Enabled {
+			st.Enabled++
+			if st.NextDue == nil || j.NextRunAt.Before(*st.NextDue) {
+				t := j.NextRunAt
+				st.NextDue = &t
+			}
+		}
+		if j.LastRunAt != nil && (st.LastRun == nil || j.LastRunAt.After(*st.LastRun)) {
+			t := *j.LastRunAt
+			st.LastRun = &t
+		}
+	}
+	return st, nil
+}
+
+func (f *fakeStore) RecentRuns(limit int) ([]RunWithJob, error) {
+	hasil := make([]RunWithJob, 0, limit)
+	for i := len(f.runs) - 1; i >= 0 && len(hasil) < limit; i-- {
+		r := f.runs[i]
+		kind := ""
+		for _, j := range f.jobs {
+			if j.ID == r.JobID {
+				kind = j.Kind
+				break
+			}
+		}
+		hasil = append(hasil, RunWithJob{Run: r, JobKind: kind})
+	}
+	return hasil, nil
+}
+
 func storeDenganJob(t *testing.T, kind string, nextRun time.Time) (*Service, *fakeStore, Job) {
 	t.Helper()
 	store := &fakeStore{}

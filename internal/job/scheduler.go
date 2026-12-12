@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// TickInterval is how often the scheduler looks for due jobs.
+const TickInterval = 30 * time.Second
+
 // Scheduler ticks the job service. It is intentionally dumb: the service owns
 // due-time decisions so tests do not need a clock.
 type Scheduler struct {

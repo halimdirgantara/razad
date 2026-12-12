@@ -4,6 +4,26 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.3.0 — 2026-12-12
+
+Tiga halaman yang tadinya kosong kini berisi data nyata: Events, Services, dan Policies.
+Tidak ada migrasi dan tidak ada variabel lingkungan baru.
+
+### Langkah upgrade
+
+1. Hentikan layanan, backup seperti biasa, pasang binary baru, lalu nyalakan lagi.
+2. Tidak perlu menjalankan migrasi; skema tetap di `0007`.
+
+### Yang perlu diketahui
+
+- **Events** menggabungkan aksi audit (hanya milik pengguna yang meminta), deployment pada app
+  yang bisa dilihat pemanggil, dan run job latar. Run job bersifat daemon-wide karena jadwal job
+  memang tidak dimiliki satu organisasi — jangan anggap baris `job` sebagai data per-tenant.
+- **Services** adalah monitor untuk worker internal daemon: scheduler, log tailer, hub WebSocket,
+  dan pengiriman notifikasi. Ini bukan pengelola Redis/queue; proses aplikasi ada di Applications.
+- **Policies** hanya-baca. Nilai bertanda `config` diubah lewat konfigurasi/environment lalu
+  restart; nilai `built-in` adalah konstanta kode.
+
 ## v0.2.0 — 2026-12-12
 
 Halaman Settings berisi data nyata: profil, organisasi, ganti kata sandi, daftar sesi per

@@ -22,6 +22,13 @@ type LogStreamer struct {
 	watching map[string]chan struct{} // app name -> stop channel
 }
 
+// Active returns how many app log files are being tailed right now.
+func (ls *LogStreamer) Active() int {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	return len(ls.watching)
+}
+
 // NewLogStreamer creates a new log streamer.
 func NewLogStreamer(hub *websocket.Hub, dataDir string) *LogStreamer {
 	return &LogStreamer{
@@ -114,4 +121,3 @@ func (ls *LogStreamer) tail(appName string, stop chan struct{}) {
 		}
 	}
 }
-

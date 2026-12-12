@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Handler exposes auth-related HTTP endpoints.
@@ -19,7 +18,7 @@ type Handler struct {
 // NewHandler creates an auth HTTP handler. Login attempts are throttled per
 // client address and account: five wrong passwords in five minutes.
 func NewHandler(svc *Service) *Handler {
-	return &Handler{svc: svc, limiter: NewLimiter(5, 5*time.Minute)}
+	return &Handler{svc: svc, limiter: NewLimiter(DefaultMaxAttempts, DefaultWindow)}
 }
 
 // SetLimiter replaces the throttle, used by tests to keep windows short.
