@@ -1,0 +1,180 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and attach assets to, e.g. v0.5.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Type-check the panel
+        working-directory: web
+        run: npm run check
+
+      - name: Build the panel
+        working-directory: web
+        run: npm run build
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./... -count=1 -short
+
+  build:
+    name: Build linux/${{ matrix.arch }}
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            cc: gcc
+            cross_pkg: ''
+            binary: razad-daemon
+          - arch: arm64
+            cc: aarch64-linux-gnu-gcc
+            cross_pkg: gcc-aarch64-linux-gnu
+            binary: razad-daemon-linux-arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install cross toolchain
+        if: matrix.cross_pkg != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.cross_pkg }}
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build the panel
+        working-directory: web
+        run: npm run build
+
+      - name: Build the daemon
+        env:
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '1'
+          CC: ${{ matrix.cc }}
+        run: |
+          go build -trimpath \
+            -ldflags "-s -w -X main.Version=${RELEASE_TAG}" \
+            -o "${{ matrix.binary }}" ./cmd/razad-daemon
+          ./${{ matrix.binary }} -version
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          VER="${RELEASE_TAG#v}"
+          OUT="razad-daemon_${VER}_linux_${{ matrix.arch }}"
+          mkdir -p "pkg/${OUT}"
+          cp "${{ matrix.binary }}" "pkg/${OUT}/razad-daemon"
+          cp UPGRADING.md CHANGELOG.md "pkg/${OUT}/"
+          tar -C pkg -czf "${OUT}.tar.gz" "${OUT}"
+          sha256sum "${OUT}.tar.gz" "${{ matrix.binary }}" > "SHA256SUMS.${{ matrix.arch }}"
+          cat "SHA256SUMS.${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            *.tar.gz
+            ${{ matrix.binary }}
+            SHA256SUMS.${{ matrix.arch }}
+
+  publish:
+    name: Publish assets
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Combine checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          cat SHA256SUMS.amd64 SHA256SUMS.arm64 | sort -k2 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          ls -lh
+
+      - name: Create the release when it does not exist
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --title "Razad $RELEASE_TAG" \
+              --generate-notes \
+              --verify-tag
+          fi
+
+      - name: Upload assets
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            razad-daemon_*.tar.gz \
+            razad-daemon \
+            razad-daemon-linux-arm64 \
+            SHA256SUMS \
+            --clobber

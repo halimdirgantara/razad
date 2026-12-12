@@ -20,7 +20,6 @@ web/build/*
 !web/build/.placeholder
 web/.svelte-kit/
 web/.vite/
-web/package-lock.json
 
 # Editor
 .idea/
