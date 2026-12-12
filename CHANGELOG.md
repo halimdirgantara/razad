@@ -2,6 +2,22 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.5.1] - 2026-12-12
+
+### Added
+- Continuous integration: `.github/workflows/ci.yml` runs `svelte-check`, the panel build, `go vet`,
+  `go test`, and a daemon build on every push and pull request to `main`.
+- Automated releases: `.github/workflows/release.yml` triggers on `v*` tags, verifies the tree,
+  builds `linux/amd64` and `linux/arm64` (CGO cross toolchain installed on the runner), and attaches
+  the tarballs, bare binaries, and combined `SHA256SUMS` to the GitHub release. Re-running it for an
+  existing tag is `gh workflow run release.yml -f tag=vX.Y.Z`.
+
+### Changed
+- `web/package-lock.json` is tracked so CI installs the exact dependency tree with `npm ci`; it was
+  previously ignored, which made a clean checkout non-reproducible.
+- Release binaries now include an **arm64** build, so a Raspberry Pi or ARM VPS no longer needs a
+  source build.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added
@@ -115,6 +131,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.5.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.1
 [0.5.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.0
 [0.4.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.4.0
 [0.3.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.3.0

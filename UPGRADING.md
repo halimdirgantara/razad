@@ -4,6 +4,20 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.5.1 — 2026-12-12
+
+Tidak ada perubahan skema dan tidak ada variabel lingkungan baru. Rilis ini menambah
+pipeline otomatis dan aset arm64.
+
+### Yang perlu diketahui
+
+- Aset rilis kini dibuat oleh GitHub Actions dari tag. Menjalankan ulang untuk tag yang sama:
+  `gh workflow run release.yml -f tag=vX.Y.Z`, lalu `gh run watch <id>`.
+- Unduhan `linux/arm64` tersedia (`razad-daemon_…_linux_arm64.tar.gz` dan
+  `razad-daemon-linux-arm64`); `SHA256SUMS` kini mencakup kedua arsitektur.
+- `web/package-lock.json` ikut di-track; `npm ci` sekarang reproducible di checkout bersih.
+- Rollback: pasang binary v0.5.0 seperti biasa; tidak ada migrasi yang perlu dibatalkan.
+
 ## v0.5.0 — 2026-12-12
 
 Razad Assistant menjadi fitur nyata: preset provider populer, kunci API disimpan
