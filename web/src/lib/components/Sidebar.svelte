@@ -32,7 +32,7 @@
 		{ href: '/audit', label: 'Audit', icon: '◷' },
 		{ href: '/jobs', label: 'Jobs', icon: '⏱' },
 		{ href: '/notifications', label: 'Notifications', icon: '✦' },
-		{ href: '/ai', label: 'Razad AI', icon: '◆' },
+		{ href: '/ai', label: 'Assistant', icon: '◆' },
 		{ href: '/policies', label: 'Policies', icon: '⊡' },
 		{ href: '/settings', label: 'Settings', icon: '⚙' },
 	];

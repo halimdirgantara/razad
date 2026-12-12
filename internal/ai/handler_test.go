@@ -2,50 +2,87 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/razad/razad/internal/auth"
+	"github.com/razad/razad/internal/requestctx"
 )
 
-func TestHandlerIndexReturnsCapabilities(t *testing.T) {
-	h := NewHandler(NewService(nil))
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/ai", nil)
-	rr := httptest.NewRecorder()
+func mintaAI(method, path, body string, userID string) *http.Request {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	return r.WithContext(requestctx.WithUserID(context.Background(), userID))
+}
 
-	h.Index(rr, req)
+func TestHandlerSimpanDanChat(t *testing.T) {
+	srv := puraPuraProvider(t, []string{
+		`{"choices":[{"message":{"content":"Kamu punya 0 aplikasi."}}]}`,
+	}, nil)
+	e := siapkan(t)
+	h := NewHandler(e.svc)
 
-	if rr.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rr.Code)
+	rec := httptest.NewRecorder()
+	h.Settings(rec, mintaAI(http.MethodGet, "/api/v1/ai/settings", "", e.user))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"configured":false`) {
+		t.Fatalf("awal harus configured false: %d %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rr.Body.String(), `"restart_app"`) {
-		t.Fatalf("expected allowed action in response, got %s", rr.Body.String())
+
+	rec = httptest.NewRecorder()
+	h.Settings(rec, mintaAI(http.MethodPut, "/api/v1/ai/settings", `{"provider":"openai","enabled":true}`, e.user))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("tanpa kunci harus 400, dapat %d: %s", rec.Code, rec.Body.String())
+	}
+
+	body := `{"provider":"custom","base_url":"` + srv.URL + `","model":"uji","api_key":"sk-rahasia","enabled":true}`
+	rec = httptest.NewRecorder()
+	h.Settings(rec, mintaAI(http.MethodPut, "/api/v1/ai/settings", body, e.user))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("simpan: %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "sk-rahasia") {
+		t.Error("API tidak boleh mengembalikan kunci")
+	}
+	var simpan struct {
+		Configured bool      `json:"configured"`
+		Settings   *Settings `json:"settings"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &simpan)
+	if !simpan.Configured || !simpan.Settings.HasKey {
+		t.Errorf("hasil simpan salah: %s", rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	h.Chat(rec, mintaAI(http.MethodPost, "/api/v1/ai/chat", `{"message":"berapa aplikasi saya?"}`, e.user))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chat: %d %s", rec.Code, rec.Body.String())
+	}
+	var chat ChatResult
+	json.Unmarshal(rec.Body.Bytes(), &chat)
+	if chat.Reply != "Kamu punya 0 aplikasi." {
+		t.Errorf("jawaban: %q", chat.Reply)
+	}
+
+	rec = httptest.NewRecorder()
+	h.Settings(rec, mintaAI(http.MethodDelete, "/api/v1/ai/settings", "", e.user))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("hapus: %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	h.Chat(rec, mintaAI(http.MethodPost, "/api/v1/ai/chat", `{"message":"halo"}`, e.user))
+	if rec.Code != http.StatusPreconditionFailed {
+		t.Errorf("tanpa konfigurasi harus 412, dapat %d", rec.Code)
 	}
 }
 
-func TestHandlerActionRequiresAuth(t *testing.T) {
-	h := NewHandler(NewService(nil))
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/ai/actions", strings.NewReader(`{"action":"restart_app"}`))
-	rr := httptest.NewRecorder()
-
-	h.Action(rr, req)
-
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401, got %d", rr.Code)
-	}
-}
-
-func TestHandlerActionRejectsBlockedAction(t *testing.T) {
-	h := NewHandler(NewService(nil))
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/ai/actions", strings.NewReader(`{"action":"delete_app"}`))
-	req = req.WithContext(context.WithValue(req.Context(), auth.ContextUserIDKey, "user-1"))
-	rr := httptest.NewRecorder()
-
-	h.Action(rr, req)
-
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("expected 403, got %d", rr.Code)
+func TestHandlerTanpaSesi(t *testing.T) {
+	e := siapkan(t)
+	h := NewHandler(e.svc)
+	rec := httptest.NewRecorder()
+	h.Chat(rec, mintaAI(http.MethodPost, "/api/v1/ai/chat", `{"message":"halo"}`, ""))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("tanpa sesi harus 401, dapat %d", rec.Code)
 	}
 }

@@ -2,6 +2,19 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.5.0] - 2026-12-12
+
+### Added
+- Razad Assistant: bring your own key for OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter, Groq, Mistral, Ollama (local), or any OpenAI-compatible endpoint. Every preset fills in the base URL, a suggested model, and a link to the provider's key page, so the only thing left is pasting the key. Migration `0009_ai_settings` stores one configuration per user; the key is encrypted with `RAZAD_SECRET_KEY` and never returned by the API.
+- `POST /api/v1/ai/test` sends a one-word prompt so a wrong key or unreachable URL is caught before the first question; a provider failure answers `502 provider_error` with the provider's message.
+- A real assistant loop over nine tools, each running with the signed-in user's identity: `list_apps`, `get_app`, `app_logs`, `list_deployments`, `deploy_app`, `restart_app`, `stop_app`, `list_jobs`, and `run_job`. Deploy and restart therefore obey the same ownership checks and the organization's `deploy_disabled` / `max_running_apps` / `allowed_runtimes` policies.
+- The chat panel shows the tools used for each answer, with the raw tool result expandable, and the assistant can reply in the user's language. Every conversation is audited as `ai.chat` with provider, model, and tool names.
+- Two wire adapters: OpenAI-compatible (`/chat/completions`) covers eight presets, and Anthropic's Messages API (`/v1/messages`) covers Claude, including its tool-use blocks.
+
+### Changed
+- `GET /api/v1/ai` now lists provider presets and the tool registry instead of the decorative "approved actions" catalogue; `/api/v1/ai/actions` is gone. Settings live at `GET|PUT|DELETE /api/v1/ai/settings`, and the conversation at `POST /api/v1/ai/chat`.
+- The sidebar entry is now "Assistant" and opens the setup-plus-chat page instead of a placeholder.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
@@ -102,6 +115,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.5.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.0
 [0.4.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.4.0
 [0.3.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.3.0
 [0.2.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.2.0

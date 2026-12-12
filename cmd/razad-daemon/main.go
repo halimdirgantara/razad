@@ -199,10 +199,6 @@ func main() {
 	dbSvc.SetEncrypter(enc)
 	dbHandler := database.NewHandler(dbSvc)
 
-	// --- AI ---
-	aiSvc := ai.NewService(auditSvc)
-	aiHandler := ai.NewHandler(aiSvc)
-
 	// --- Proxy ---
 	proxySvc := proxy.NewService(filepath.Join(cfg.DataDir, "nginx"))
 	proxyHandler := proxy.NewHandler(proxySvc, auditSvc)
@@ -229,6 +225,11 @@ func main() {
 	// --- Jobs ---
 	jobRepo := job.NewRepository(db)
 	jobSvc := job.NewService(jobRepo)
+
+	// --- AI ---
+	aiSvc := ai.NewService(ai.NewRepository(db), enc, appSvc, jobSvc, auditSvc)
+	aiHandler := ai.NewHandler(aiSvc)
+
 	notifSvc := notification.NewService(notification.NewRepository(db), enc)
 	diskSvc := disk.NewService(cfg.DataDir, cfg.Disk.WarnPercent, cfg.Disk.CritPercent)
 	appSvc.SetDeployFailureHook(func(appID, appName, deploymentID, pesan string) {
@@ -477,7 +478,9 @@ func main() {
 	}))
 
 	protected.HandleFunc("/api/v1/ai", aiHandler.Index)
-	protected.HandleFunc("/api/v1/ai/actions", aiHandler.Action)
+	protected.HandleFunc("/api/v1/ai/settings", aiHandler.Settings)
+	protected.HandleFunc("/api/v1/ai/test", aiHandler.Test)
+	protected.HandleFunc("/api/v1/ai/chat", aiHandler.Chat)
 
 	protected.HandleFunc("/api/v1/proxy/render", proxyHandler.Render)
 	protected.HandleFunc("/api/v1/proxy/apply", proxyHandler.Apply)

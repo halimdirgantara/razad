@@ -4,6 +4,33 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.5.0 — 2026-12-12
+
+Razad Assistant menjadi fitur nyata: preset provider populer, kunci API disimpan
+terenkripsi, dan asisten bisa membaca app/log/deployment/job lalu menjalankan
+deploy, restart, stop, atau job atas permintaan pengguna. Tidak ada variabel
+lingkungan baru.
+
+### Langkah upgrade
+
+1. Hentikan layanan, backup, pasang binary baru, nyalakan lagi.
+2. Migrasi `0009_ai_settings` berjalan otomatis (satu tabel baru).
+
+### Yang perlu diketahui
+
+- Kunci API dienkripsi dengan `RAZAD_SECRET_KEY`. **Jangan mengganti kunci itu** setelah
+  menyimpan kunci provider: nilai lama menjadi tidak terbaca dan pengguna harus menempel
+  ulang kuncinya. Kunci tidak pernah dikembalikan API; UI hanya menampilkan "stored".
+- Daemon memanggil provider langsung dari host-nya. Tanpa egress HTTPS ke
+  `api.openai.com`, `api.anthropic.com`, dan seterusnya, Test connection akan gagal.
+  Ollama lokal cukup `http://127.0.0.1:11434/v1` tanpa kunci.
+- Tool asisten memakai identitas pengguna yang sedang login, jadi kebijakan organisasi
+  (`deploy_disabled`, `max_running_apps`, `allowed_runtimes`) tetap berlaku dan penolakan
+  muncul sebagai `403 policy_denied` di dalam jawaban asisten.
+- Endpoint lama `POST /api/v1/ai/actions` dihapus; permintaan ke sana sekarang 404.
+- Rollback: pasang binary v0.4.0; tabel `ai_settings` tidak mengganggu. Untuk membuangnya:
+  `razad-daemon -migrate-down 1`.
+
 ## v0.4.0 — 2026-12-12
 
 Kebijakan kini bisa diubah per organisasi dari halaman Policies. Tidak ada variabel
