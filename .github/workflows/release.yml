@@ -116,7 +116,9 @@ jobs:
               set -e
               apt-get update -qq
               apt-get install -y -qq --no-install-recommends gcc libc6-dev >/dev/null
-              CGO_ENABLED=1 go build -trimpath \
+              # The bind-mounted repo belongs to another uid inside the
+              # container, so git refuses to stamp VCS info; skip it.
+              CGO_ENABLED=1 go build -trimpath -buildvcs=false \
                 -ldflags "-s -w -X main.Version=${RELEASE_TAG}" \
                 -o "${BIN}" ./cmd/razad-daemon
             '
