@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import { api } from '$lib/api/client';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import Card from '$lib/components/Card.svelte';
@@ -56,6 +57,16 @@
 	let error = $state('');
 	let success = $state('');
 
+	let editOpen = $state(false);
+	let editName = $state('');
+	let editGit = $state('');
+	let editRuntime = $state('');
+	let editStart = $state('');
+	let savingEdit = $state(false);
+	let editError = $state('');
+
+	const runtimePilihan = ['node', 'go', 'python', 'php', 'ruby', 'bun', 'container', 'unknown'];
+
 	const appId = $derived($page.params.id ?? '');
 
 	function jam(iso: string) {
@@ -71,6 +82,40 @@
 			Accept: 'application/json',
 			...extra,
 		};
+	}
+
+	function mulaiEdit() {
+		if (!app) return;
+		editName = app.name;
+		editGit = app.git_url ?? '';
+		editRuntime = app.runtime ?? '';
+		editStart = app.start_cmd ?? '';
+		editError = '';
+		editOpen = true;
+	}
+
+	async function simpanEdit() {
+		if (!app) return;
+		editError = '';
+		if (!editName.trim()) {
+			editError = 'App name is required.';
+			return;
+		}
+		savingEdit = true;
+		const res = await api.patch<App>(`/apps/${app.id}`, {
+			name: editName.trim(),
+			git_url: editGit.trim(),
+			runtime: editRuntime,
+			start_cmd: editStart.trim()
+		});
+		savingEdit = false;
+		if (res.error) {
+			editError = res.error.message;
+			return;
+		}
+		app = res.data ?? app;
+		editOpen = false;
+		success = 'App updated. Deploy or restart to apply the new runtime, source, or start command.';
 	}
 
 	function badgeVariant(status: string) {
@@ -389,6 +434,7 @@
 				<Button variant="primary" size="sm" disabled={actionLoading === '/deploy'} onclick={() => runAction('/deploy')}>Deploy</Button>
 				<Button variant="secondary" size="sm" disabled={actionLoading === '/restart'} onclick={() => runAction('/restart')}>Restart</Button>
 				<Button variant="ghost" size="sm" disabled={actionLoading === '/stop'} onclick={() => runAction('/stop')}>Stop</Button>
+				<Button variant="secondary" size="sm" onclick={mulaiEdit}>Edit</Button>
 				<Button variant="danger" size="sm" disabled={actionLoading === 'delete'} onclick={deleteApp}>Delete</Button>
 			</div>
 		</div>
@@ -398,6 +444,47 @@
 		{/if}
 		{#if error && app}
 			<div class="flash error">{error}</div>
+		{/if}
+
+		{#if editOpen}
+			<Card title="Edit application" padding="loose">
+				<form class="edit-form" onsubmit={(e) => { e.preventDefault(); simpanEdit(); }}>
+					<div class="field">
+						<label for="edit-app-name">Name</label>
+						<input id="edit-app-name" type="text" bind:value={editName} required />
+					</div>
+					<div class="field">
+						<label for="edit-app-git">Git URL</label>
+						<input id="edit-app-git" type="text" bind:value={editGit} placeholder="https://github.com/user/repo.git" />
+						<span class="hint">Leave empty to keep the current uploaded source.</span>
+					</div>
+					<div class="field-row">
+						<div class="field">
+							<label for="edit-app-runtime">Runtime</label>
+							<select id="edit-app-runtime" bind:value={editRuntime}>
+								<option value="">Auto-detect</option>
+								{#each runtimePilihan as r}
+									<option value={r}>{r}</option>
+								{/each}
+							</select>
+						</div>
+						<div class="field">
+							<label for="edit-app-start">Start command</label>
+							<input id="edit-app-start" type="text" bind:value={editStart} placeholder="npm start" />
+						</div>
+					</div>
+					{#if editError}
+						<p class="err">{editError}</p>
+					{/if}
+					<div class="edit-actions">
+						<Button type="submit" variant="primary" size="sm" disabled={savingEdit}>
+							{savingEdit ? 'Saving…' : 'Save changes'}
+						</Button>
+						<Button variant="ghost" size="sm" onclick={() => (editOpen = false)}>Cancel</Button>
+						<span class="hint">Applies on the next deploy or restart.</span>
+					</div>
+				</form>
+			</Card>
 		{/if}
 
 		<div class="grid">
@@ -578,6 +665,35 @@
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--space-4);
 	}
+	.edit-form {
+		display: grid;
+		gap: var(--space-3);
+		margin-bottom: var(--space-4);
+	}
+	.edit-form label {
+		display: block;
+		font-size: var(--font-size-sm);
+		font-weight: var(--font-weight-medium);
+		color: var(--text-secondary);
+		margin-bottom: var(--space-1);
+	}
+	.edit-form input,
+	.edit-form select {
+		width: 100%;
+		padding: var(--space-2) var(--space-3);
+		background: var(--bg-alt);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		color: var(--text);
+		font-size: var(--font-size-base);
+		outline: none;
+	}
+	.edit-form input:focus,
+	.edit-form select:focus { border-color: var(--primary); }
+	.edit-form .field-row { display: flex; gap: var(--space-4); }
+	.edit-form .field-row .field { flex: 1; }
+	.edit-form .hint { font-size: var(--font-size-xs); color: var(--text-muted); }
+	.edit-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 	.summary-grid {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -754,6 +870,7 @@
 	}
 
 	@media (max-width: 720px) {
+		.edit-form .field-row { flex-direction: column; gap: var(--space-3); }
 		.list li,
 		.log-line {
 			flex-direction: column;

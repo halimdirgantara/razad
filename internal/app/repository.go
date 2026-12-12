@@ -381,6 +381,39 @@ func (r *Repository) ListByProjectForUser(userID, projectID string) ([]domain.Ap
 	return scanApps(rows)
 }
 
+// UpdateDetails rewrites the editable fields of an app. Nil fields are left
+// untouched, so a PATCH only changes what the caller sent. The slug is
+// deliberately immutable: deployment directories and URLs are derived from it.
+func (r *Repository) UpdateDetails(id string, name, gitURL, runtime, startCmd *string) error {
+	sets := make([]string, 0, 5)
+	args := make([]any, 0, 5)
+	if name != nil {
+		sets = append(sets, "name = ?")
+		args = append(args, *name)
+	}
+	if gitURL != nil {
+		sets = append(sets, "git_url = ?")
+		args = append(args, nullable(*gitURL))
+	}
+	if runtime != nil {
+		sets = append(sets, "runtime = ?")
+		args = append(args, *runtime)
+	}
+	if startCmd != nil {
+		sets = append(sets, "start_cmd = ?")
+		args = append(args, nullable(*startCmd))
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	sets = append(sets, "updated_at = datetime('now')")
+	args = append(args, id)
+	if _, err := r.db.Exec(`UPDATE apps SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...); err != nil {
+		return fmt.Errorf("app: update details: %w", err)
+	}
+	return nil
+}
+
 // UpdateStatus updates the status of an app.
 func (r *Repository) UpdateStatus(id, status string) error {
 	_, err := r.db.Exec(

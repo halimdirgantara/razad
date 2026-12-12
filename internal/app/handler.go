@@ -187,6 +187,43 @@ func (h *Handler) Restart(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusOK, app)
 }
 
+// Update handles PATCH /api/v1/apps/{id}. Only the fields present in the body
+// change; everything else keeps its current value.
+func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use PATCH")
+		return
+	}
+	userID := auth.GetUserID(r)
+	if userID == "" {
+		api.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+	id := extractID(r.URL.Path, "/api/v1/apps/")
+	if id == "" {
+		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing app id")
+		return
+	}
+	var req UpdateAppRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+		return
+	}
+	app, err := h.svc.Update(r.Context(), userID, id, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrNotFound):
+			api.WriteError(w, http.StatusNotFound, "not_found", "app not found")
+		case errors.Is(err, ErrInvalidName), errors.Is(err, ErrInvalidRuntime), errors.Is(err, ErrInvalidGitURL):
+			api.WriteError(w, http.StatusBadRequest, "validation_error", err.Error())
+		default:
+			api.WriteError(w, http.StatusInternalServerError, "update_failed", "could not update the app")
+		}
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, app)
+}
+
 // Delete handles DELETE /api/v1/apps/{id}.
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	userID := auth.GetUserID(r)

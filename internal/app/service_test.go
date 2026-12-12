@@ -561,3 +561,113 @@ func TestLogsMengembalikanEkor(t *testing.T) {
 		t.Errorf("aplikasi tanpa log: %v %#v", err, kosong)
 	}
 }
+
+func ptr(v string) *string { return &v }
+
+func TestUpdateAppChangesEditableFields(t *testing.T) {
+	svc := setupTestService(t)
+	ctx := context.Background()
+
+	created, err := svc.Create(testUserID, CreateAppRequest{
+		Name: "nama-lama", ProjectID: testProjectID, Runtime: "node", StartCmd: "npm start",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	updated, err := svc.Update(ctx, testUserID, created.ID, UpdateAppRequest{
+		Name:     ptr("  nama-baru  "),
+		GitURL:   ptr("https://github.com/contoh/repo.git"),
+		Runtime:  ptr("GO"),
+		StartCmd: ptr("  go run .  "),
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if updated.Name != "nama-baru" {
+		t.Errorf("name = %q", updated.Name)
+	}
+	if updated.Runtime != "go" {
+		t.Errorf("runtime = %q", updated.Runtime)
+	}
+	if updated.StartCmd != "go run ." {
+		t.Errorf("start_cmd = %q", updated.StartCmd)
+	}
+	if updated.GitURL != "https://github.com/contoh/repo.git" {
+		t.Errorf("git_url = %q", updated.GitURL)
+	}
+	if updated.Slug != created.Slug {
+		t.Errorf("slug changed: %q -> %q", created.Slug, updated.Slug)
+	}
+	if updated.ProjectID != created.ProjectID {
+		t.Errorf("project changed: %q", updated.ProjectID)
+	}
+}
+
+func TestUpdateAppPartialKeepsOtherFields(t *testing.T) {
+	svc := setupTestService(t)
+	ctx := context.Background()
+	created, _ := svc.Create(testUserID, CreateAppRequest{
+		Name: "app", ProjectID: testProjectID, Runtime: "node", StartCmd: "npm start",
+	})
+
+	updated, err := svc.Update(ctx, testUserID, created.ID, UpdateAppRequest{Name: ptr("app-baru")})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if updated.Runtime != "node" || updated.StartCmd != "npm start" {
+		t.Errorf("partial update clobbered fields: %+v", updated)
+	}
+}
+
+func TestUpdateAppValidatesInput(t *testing.T) {
+	svc := setupTestService(t)
+	ctx := context.Background()
+	created, _ := svc.Create(testUserID, CreateAppRequest{Name: "app", ProjectID: testProjectID, Runtime: "node"})
+
+	cases := []struct {
+		name string
+		req  UpdateAppRequest
+		want error
+	}{
+		{"empty name", UpdateAppRequest{Name: ptr("   ")}, ErrInvalidName},
+		{"unknown runtime", UpdateAppRequest{Runtime: ptr("cobol")}, ErrInvalidRuntime},
+		{"bad git url", UpdateAppRequest{GitURL: ptr("ftp://contoh/repo")}, ErrInvalidGitURL},
+	}
+	for _, tc := range cases {
+		if _, err := svc.Update(ctx, testUserID, created.ID, tc.req); err != tc.want {
+			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestUpdateAppCanClearOptionalFields(t *testing.T) {
+	svc := setupTestService(t)
+	ctx := context.Background()
+	created, _ := svc.Create(testUserID, CreateAppRequest{
+		Name: "app", ProjectID: testProjectID, Runtime: "node", GitURL: "", StartCmd: "npm start",
+	})
+
+	updated, err := svc.Update(ctx, testUserID, created.ID, UpdateAppRequest{
+		StartCmd: ptr(""), Runtime: ptr(""),
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if updated.StartCmd != "" {
+		t.Errorf("start_cmd should be cleared, got %q", updated.StartCmd)
+	}
+	if updated.Runtime != "" && updated.Runtime != "unknown" {
+		t.Errorf("runtime should be empty/unknown, got %q", updated.Runtime)
+	}
+}
+
+func TestUpdateAppForeignAppNotFound(t *testing.T) {
+	svc := setupTestService(t)
+	ctx := context.Background()
+	created, _ := svc.Create(testUserID, CreateAppRequest{Name: "app", ProjectID: testProjectID, Runtime: "node"})
+
+	if _, err := svc.Update(ctx, otherUserID, created.ID, UpdateAppRequest{Name: ptr("curian")}); err != ErrNotFound {
+		t.Fatalf("foreign update err = %v, want ErrNotFound", err)
+	}
+}

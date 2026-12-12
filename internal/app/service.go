@@ -28,7 +28,25 @@ var (
 	ErrNotRunning         = errors.New("app: not running")
 	ErrAccessDenied       = errors.New("app: access denied")
 	ErrProjectUnavailable = errors.New("app: no accessible project found for user")
+	ErrInvalidName        = errors.New("app: name is required")
+	ErrInvalidRuntime     = errors.New("app: runtime must be one of node, bun, go, python, php, ruby, container, unknown")
+	ErrInvalidGitURL      = errors.New("app: git URL must start with http://, https://, ssh://, or git@")
 )
+
+// runtimePilihan is the set an app may be pinned to. Empty means "let the
+// detector decide", which is stored as unknown on the next deploy.
+var runtimePilihan = map[string]bool{
+	"": true, "unknown": true, "node": true, "bun": true,
+	"go": true, "python": true, "php": true, "ruby": true, "container": true,
+}
+
+// UpdateAppRequest carries a partial edit. Omitted fields keep their value.
+type UpdateAppRequest struct {
+	Name     *string `json:"name,omitempty"`
+	GitURL   *string `json:"git_url,omitempty"`
+	Runtime  *string `json:"runtime,omitempty"`
+	StartCmd *string `json:"start_cmd,omitempty"`
+}
 
 type LogStreamer interface {
 	WatchApp(appID string)
@@ -142,6 +160,55 @@ func (s *Service) Get(userID, id string) (*domain.App, error) {
 		return nil, ErrNotFound
 	}
 	return app, nil
+}
+
+// Update edits the mutable fields of an app. Name, git URL, runtime, and the
+// start command only affect the next deploy or restart; a running process is
+// not touched here so the caller can decide when to redeploy.
+func (s *Service) Update(ctx context.Context, userID, appID string, req UpdateAppRequest) (*domain.App, error) {
+	if _, err := s.repo.FindByIDForUser(userID, appID); err != nil {
+		return nil, ErrNotFound
+	}
+
+	diubah := map[string]any{}
+	if req.Name != nil {
+		nama := strings.TrimSpace(*req.Name)
+		if nama == "" {
+			return nil, ErrInvalidName
+		}
+		req.Name = &nama
+		diubah["name"] = nama
+	}
+	if req.Runtime != nil {
+		runtimeName := strings.ToLower(strings.TrimSpace(*req.Runtime))
+		if !runtimePilihan[runtimeName] {
+			return nil, ErrInvalidRuntime
+		}
+		req.Runtime = &runtimeName
+		diubah["runtime"] = runtimeName
+	}
+	if req.GitURL != nil {
+		url := strings.TrimSpace(*req.GitURL)
+		if url != "" && !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") &&
+			!strings.HasPrefix(url, "ssh://") && !strings.HasPrefix(url, "git@") {
+			return nil, ErrInvalidGitURL
+		}
+		req.GitURL = &url
+		diubah["git_url"] = url
+	}
+	if req.StartCmd != nil {
+		cmd := strings.TrimSpace(*req.StartCmd)
+		req.StartCmd = &cmd
+		diubah["start_cmd"] = cmd
+	}
+
+	if err := s.repo.UpdateDetails(appID, req.Name, req.GitURL, req.Runtime, req.StartCmd); err != nil {
+		return nil, err
+	}
+	if len(diubah) > 0 {
+		s.recordAudit(ctx, userID, "app.update", "app", appID, diubah)
+	}
+	return s.repo.FindByIDForUser(userID, appID)
 }
 
 // ListAll returns apps visible to the given user.

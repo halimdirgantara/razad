@@ -2,6 +2,24 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.7.0] - 2026-12-12
+
+### Added
+- **Edit an application from the panel**: `PATCH /api/v1/apps/{id}` and an Edit form on the app
+  detail page change the name, git URL, runtime, and start command. Only the fields sent in the body
+  are touched; the slug stays stable so deployment directories and URLs do not move.
+- App updates are audited as `app.update` with the changed fields.
+
+### Changed
+- `PATCH` on an app owned by another account answers `404 not_found`, matching the rest of the app
+  endpoints instead of leaking existence.
+- Runtime edits accept `node`, `bun`, `go`, `python`, `php`, `ruby`, `container`, `unknown`, or empty
+  for auto-detect; an unknown runtime is a `400 validation_error`.
+- A git URL must start with `http://`, `https://`, `ssh://`, or `git@`; an empty value clears the
+  repository so an uploaded source keeps working.
+- Edits apply to the next deploy or restart; a running process is not restarted implicitly and the
+  form says so.
+
 ## [0.6.0] - 2026-12-12
 
 ### Added
@@ -162,6 +180,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.7.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.7.0
 [0.6.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.6.0
 [0.5.2]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.2
 [0.5.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.1

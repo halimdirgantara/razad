@@ -4,6 +4,26 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.7.0 — 2026-12-12
+
+Tidak ada migrasi dan tidak ada variabel lingkungan baru.
+
+### Yang berubah
+
+- Aplikasi bisa diedit dari halaman detail: nama, Git URL, runtime, dan start command
+  (`PATCH /api/v1/apps/{id}`). Perubahan berlaku pada deploy atau restart berikutnya — proses yang
+  sedang berjalan tidak di-restart otomatis.
+- Slug aplikasi tidak berubah saat nama diedit, supaya direktori deploy dan URL lama tetap valid.
+- Runtime yang tidak dikenal ditolak `400 validation_error`; Git URL harus diawali `http://`,
+  `https://`, `ssh://`, atau `git@`, dan nilai kosong menghapus tautan repo.
+- Edit aplikasi milik akun lain menjawab `404 not_found`.
+- Setiap perubahan dicatat sebagai `app.update` beserta field yang berubah.
+
+### Rollback
+
+Pasang binary v0.6.0 seperti biasa. Kolom yang berubah memakai skema yang sama, jadi tidak ada
+langkah database.
+
 ## v0.6.0 — 2026-12-12
 
 Tidak ada migrasi baru dan tidak ada variabel lingkungan baru.
