@@ -2,6 +2,18 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.13.1] - 2026-12-12
+
+### Fixed
+- `scripts/install.sh` downloaded `/raw/<tag>/razad-daemon`, which always answered
+  `404` because the binary is a release asset. It now fetches
+  `razad-daemon_<version>_linux_<arch>.tar.gz` from the release, verifies it
+  against the published `SHA256SUMS`, extracts the binary, and cleans its temp
+  directory without tripping `set -u`.
+- The installer no longer advertises the old fixed `razadadmin` password; it
+  points at `RAZAD_ADMIN_PASSWORD` / `<data>/initial-admin-password.txt` and
+  uses `journalctl` instead of the non-existent `systemctl logs`.
+
 ## [0.13.0] - 2026-12-12
 
 Security release from the `razad/run-1` audit. Six confirmed findings and the
@@ -343,6 +355,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.13.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.1
 [0.13.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.0
 [0.12.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.12.0
 [0.11.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.11.0

@@ -106,13 +106,29 @@ download_binary() {
     tmp="$(mktemp -d)"
     trap 'rm -rf "${tmp}"' EXIT
 
-    log "downloading razad-daemon ${version} (${arch})"
-    local url="https://github.com/${REPO}/raw/${version}/razad-daemon"
-    if ! curl -fL --retry 3 -o "${tmp}/${BINARY_NAME}" "${url}"; then
-        die "failed to download ${url}"
+    local ver="${version#v}"
+    local asset="razad-daemon_${ver}_linux_${arch}.tar.gz"
+    local base="https://github.com/${REPO}/releases/download/${version}"
+    log "downloading ${asset}"
+    if ! curl -fL --retry 3 -o "${tmp}/${asset}" "${base}/${asset}"; then
+        die "failed to download ${base}/${asset}"
     fi
-    chmod +x "${tmp}/${BINARY_NAME}"
-    install -m 0755 "${tmp}/${BINARY_NAME}" "${INSTALL_BIN}"
+    if ! curl -fsSL -o "${tmp}/SHA256SUMS" "${base}/SHA256SUMS"; then
+        die "failed to download ${base}/SHA256SUMS"
+    fi
+    if ! grep -F " ${asset}" "${tmp}/SHA256SUMS" > "${tmp}/asset.sum"; then
+        die "${asset} is not listed in SHA256SUMS"
+    fi
+    ( cd "${tmp}" && sha256sum -c asset.sum ) || die "checksum verification failed for ${asset}"
+    tar -xzf "${tmp}/${asset}" -C "${tmp}"
+    local binary
+    binary="$(find "${tmp}" -type f -name "${BINARY_NAME}" | head -n 1)"
+    if [[ -z "${binary}" ]]; then
+        die "${BINARY_NAME} not found inside ${asset}"
+    fi
+    install -m 0755 "${binary}" "${INSTALL_BIN}"
+    rm -rf "${tmp}"
+    trap - EXIT
 }
 
 run_daemon_install() {
@@ -136,13 +152,14 @@ post_install_message() {
 
   Next steps:
     sudo systemctl status ${SERVICE_NAME}
-    sudo systemctl logs -f ${SERVICE_NAME}
+    sudo journalctl -u ${SERVICE_NAME} -f
     open http://<server>:${PORT}
 
   Default admin (created on first start):
     email:    admin@razad.local
-    password: razadadmin
-    \033[1;31mchange this password immediately\033[0m
+    password: set RAZAD_ADMIN_PASSWORD before the first start, or read
+              ${DATA_DIR}/initial-admin-password.txt (0600).
+    \033[1;31mchange this password after the first login\033[0m
 
 EOF
 }
