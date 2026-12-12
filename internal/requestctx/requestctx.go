@@ -14,6 +14,7 @@ const (
 	UserKey   Key = "user"
 	UserIDKey Key = "user_id"
 	OrgIDKey  Key = "org_id"
+	TokenKey  Key = "session_token"
 )
 
 // WithUserID stores the authenticated user ID on a request context.
@@ -37,4 +38,16 @@ func WithOrgID(ctx context.Context, orgID string) context.Context {
 func OrgID(ctx context.Context) string {
 	id, _ := ctx.Value(OrgIDKey).(string)
 	return id
+}
+
+// WithToken stores the session token that authenticated the request. Handlers
+// need it to tell the caller's own session from the others.
+func WithToken(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, TokenKey, token)
+}
+
+// Token extracts the session token from a context, or "" when absent.
+func Token(ctx context.Context) string {
+	token, _ := ctx.Value(TokenKey).(string)
+	return token
 }

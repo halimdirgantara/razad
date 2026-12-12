@@ -4,6 +4,38 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.2.0 — 2026-12-12
+
+Halaman Settings berisi data nyata: profil, organisasi, ganti kata sandi, daftar sesi per
+perangkat, dan kartu Node yang hanya-baca. Tidak ada variabel lingkungan baru.
+
+### Langkah upgrade
+
+1. Hentikan layanan: `sudo systemctl stop razad`.
+2. Backup seperti biasa (`VACUUM INTO`, lihat bagian v0.1.0).
+3. Pasang binary baru (`make build` lalu `install -m 0755 build/razad-daemon /usr/local/bin/`).
+4. Migrasi `0007_session_context` berjalan otomatis pada start pertama: menambah kolom
+   `ip` dan `user_agent` pada tabel `sessions`. Untuk manual: `razad-daemon -migrate-status`
+   lalu `-migrate`.
+5. Nyalakan lagi dan buka **Settings**.
+
+### Yang berubah
+
+- Sesi yang dibuat **sebelum** upgrade tidak punya alamat/perangkat tercatat; panel
+  menampilkannya sebagai `Unknown client` / `unknown address`. Sesi baru tercatat lengkap.
+- Mengganti kata sandi mengeluarkan **semua sesi lain**, sesi yang mengganti tetap hidup.
+  Sesi sendiri tidak bisa dicabut dari daftar (tombolnya tidak muncul; API menjawab
+  `400 current_session`) — gunakan Sign out.
+- Email tidak dapat diubah dari Settings; itu identitas login dan butuh verifikasi ulang.
+- Kolom `sessions.token` tetap disimpan apa adanya seperti sebelumnya. Kalau nanti ingin
+  token di-hash, itu migrasi tersendiri.
+
+### Rollback
+
+- Binary: pasang kembali binary v0.1.0. Kolom baru tidak mengganggu binary lama.
+- Migrasi turun: `razad-daemon -migrate-down 1` menghapus kolom `ip`/`user_agent` dan index
+  `idx_sessions_user_id`.
+
 ## v0.1.0 — 2026-12-12
 
 Rilis bertag pertama. Isinya: scheduler job latar, backup/restore, kanal notifikasi,

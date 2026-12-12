@@ -69,15 +69,15 @@ func (r *Repository) FindByID(id string) (*domain.User, error) {
 }
 
 // CreateSession inserts a new session.
-func (r *Repository) CreateSession(userID, token string, expiresAt time.Time) (*Session, error) {
+func (r *Repository) CreateSession(userID, token string, expiresAt time.Time, client ClientInfo) (*Session, error) {
 	session := &Session{}
 
 	err := r.db.QueryRow(
-		`INSERT INTO sessions (id, user_id, token, expires_at, created_at)
-		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, datetime('now'))
-		 RETURNING id, user_id, token, expires_at, created_at`,
-		userID, token, expiresAt,
-	).Scan(&session.ID, &session.UserID, &session.Token, &session.ExpiresAt, &session.CreatedAt)
+		`INSERT INTO sessions (id, user_id, token, ip, user_agent, expires_at, created_at)
+		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, datetime('now'))
+		 RETURNING id, user_id, token, ip, user_agent, expires_at, created_at`,
+		userID, token, client.IP, client.UserAgent, expiresAt,
+	).Scan(&session.ID, &session.UserID, &session.Token, &session.IP, &session.UserAgent, &session.ExpiresAt, &session.CreatedAt)
 
 	if err != nil {
 		return nil, fmt.Errorf("auth: create session: %w", err)
@@ -91,9 +91,9 @@ func (r *Repository) FindSession(token string) (*Session, error) {
 	session := &Session{}
 
 	err := r.db.QueryRow(
-		`SELECT id, user_id, token, expires_at, created_at
+		`SELECT id, user_id, token, ip, user_agent, expires_at, created_at
 		 FROM sessions WHERE token = ?`, token,
-	).Scan(&session.ID, &session.UserID, &session.Token, &session.ExpiresAt, &session.CreatedAt)
+	).Scan(&session.ID, &session.UserID, &session.Token, &session.IP, &session.UserAgent, &session.ExpiresAt, &session.CreatedAt)
 
 	if err != nil {
 		return nil, fmt.Errorf("auth: find session: %w", err)
@@ -106,4 +106,71 @@ func (r *Repository) FindSession(token string) (*Session, error) {
 func (r *Repository) DeleteSession(token string) error {
 	_, err := r.db.Exec(`DELETE FROM sessions WHERE token = ?`, token)
 	return err
+}
+
+// ListSessions returns the user's sessions, newest first. Expiry is filtered in
+// Go: SQLite stores the offset the driver wrote, so a SQL comparison against
+// datetime('now') would misjudge sessions created in another timezone.
+func (r *Repository) ListSessions(userID string) ([]Session, error) {
+	rows, err := r.db.Query(
+		`SELECT id, user_id, token, ip, user_agent, expires_at, created_at
+		 FROM sessions WHERE user_id = ?
+		 ORDER BY created_at DESC, id DESC`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("auth: list sessions: %w", err)
+	}
+	defer rows.Close()
+
+	sekarang := time.Now()
+	hasil := make([]Session, 0, 4)
+	for rows.Next() {
+		var s Session
+		if err := rows.Scan(&s.ID, &s.UserID, &s.Token, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.CreatedAt); err != nil {
+			return nil, fmt.Errorf("auth: scan session: %w", err)
+		}
+		if s.ExpiresAt.After(sekarang) {
+			hasil = append(hasil, s)
+		}
+	}
+	return hasil, rows.Err()
+}
+
+// DeleteSessionByID removes one session that belongs to the user.
+func (r *Repository) DeleteSessionByID(userID, id string) (int64, error) {
+	res, err := r.db.Exec(`DELETE FROM sessions WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
+		return 0, fmt.Errorf("auth: delete session: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+// DeleteOtherSessions removes every session of the user except keepToken.
+func (r *Repository) DeleteOtherSessions(userID, keepToken string) (int64, error) {
+	res, err := r.db.Exec(`DELETE FROM sessions WHERE user_id = ? AND token <> ?`, userID, keepToken)
+	if err != nil {
+		return 0, fmt.Errorf("auth: delete other sessions: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+// UpdatePassword stores a new password hash and touches updated_at.
+func (r *Repository) UpdatePassword(userID, passwordHash string) error {
+	_, err := r.db.Exec(
+		`UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`,
+		passwordHash, userID)
+	if err != nil {
+		return fmt.Errorf("auth: update password: %w", err)
+	}
+	return nil
+}
+
+// UpdateName changes the display name.
+func (r *Repository) UpdateName(userID, name string) error {
+	_, err := r.db.Exec(
+		`UPDATE users SET name = ?, updated_at = datetime('now') WHERE id = ?`,
+		name, userID)
+	if err != nil {
+		return fmt.Errorf("auth: update name: %w", err)
+	}
+	return nil
 }

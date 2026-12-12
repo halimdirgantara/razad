@@ -2,6 +2,18 @@
 
 All notable changes to Razad will be documented in this file.
 
+## Unreleased
+
+### Added
+- A Settings page with real data instead of four placeholder cards: the profile (display name, email, organizations and role), a password change form, the sessions attached to the account with client label, address, open and expiry time, and a read-only Node card (version, mode, Go version, platform, uptime, port, data directory, database path, process runner, session TTL, disk thresholds).
+- `GET` and `PATCH /api/v1/settings/profile`, `POST /api/v1/settings/password`, `GET` and `DELETE /api/v1/settings/sessions`, `DELETE /api/v1/settings/sessions/{id}`, and `GET /api/v1/system/info`.
+- Migration `0007_session_context` adds `ip` and `user_agent` to `sessions`, so a session list can name the device that opened it; logins recorded them from this release on (older rows show "Unknown client").
+- The panel's session list marks the caller's own session, lets one session be signed out, and offers "Sign out others".
+
+### Changed
+- Changing the password now signs out every other session; the session that made the change keeps working, so the panel does not bounce to login.
+- The request context carries the session token, which lets handlers tell the caller's session apart without trusting anything in the request body.
+
 ## [0.1.0] - 2026-12-12
 
 First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flags below ship as one binary.

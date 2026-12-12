@@ -86,7 +86,7 @@ func TestLogin_Success(t *testing.T) {
 
 	svc.Register("Test User", "login@example.com", "password123")
 
-	resp, err := svc.Login("login@example.com", "password123")
+	resp, err := svc.Login("login@example.com", "password123", ClientInfo{IP: "127.0.0.1", UserAgent: "uji"})
 	if err != nil {
 		t.Fatalf("Login failed: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestLogin_WrongPassword(t *testing.T) {
 
 	svc.Register("Test User", "wrongpw@example.com", "password123")
 
-	_, err := svc.Login("wrongpw@example.com", "wrongpassword")
+	_, err := svc.Login("wrongpw@example.com", "wrongpassword", ClientInfo{IP: "127.0.0.1", UserAgent: "uji"})
 	if err != ErrInvalidCredentials {
 		t.Errorf("expected ErrInvalidCredentials, got %v", err)
 	}
@@ -113,7 +113,7 @@ func TestLogin_WrongPassword(t *testing.T) {
 func TestLogin_WrongEmail(t *testing.T) {
 	svc := newTestService(t)
 
-	_, err := svc.Login("nonexistent@example.com", "password123")
+	_, err := svc.Login("nonexistent@example.com", "password123", ClientInfo{IP: "127.0.0.1", UserAgent: "uji"})
 	if err != ErrInvalidCredentials {
 		t.Errorf("expected ErrInvalidCredentials, got %v", err)
 	}
@@ -123,7 +123,7 @@ func TestValidateSession_Success(t *testing.T) {
 	svc := newTestService(t)
 
 	svc.Register("Session User", "session@example.com", "password123")
-	resp, _ := svc.Login("session@example.com", "password123")
+	resp, _ := svc.Login("session@example.com", "password123", ClientInfo{IP: "127.0.0.1", UserAgent: "uji"})
 
 	user, err := svc.ValidateSession(resp.Token)
 	if err != nil {
@@ -148,7 +148,7 @@ func TestLogout(t *testing.T) {
 	svc := newTestService(t)
 
 	svc.Register("Logout User", "logout@example.com", "password123")
-	resp, _ := svc.Login("logout@example.com", "password123")
+	resp, _ := svc.Login("logout@example.com", "password123", ClientInfo{IP: "127.0.0.1", UserAgent: "uji"})
 
 	// Logout should succeed
 	if err := svc.Logout(resp.Token); err != nil {
@@ -159,5 +159,148 @@ func TestLogout(t *testing.T) {
 	_, err := svc.ValidateSession(resp.Token)
 	if err != ErrSessionNotFound {
 		t.Errorf("expected ErrSessionNotFound after logout, got %v", err)
+	}
+}
+
+func daftarDanLogin(t *testing.T, svc *Service, email, agent string) string {
+	t.Helper()
+	if _, err := svc.Register("Uji", email, "password123"); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	resp, err := svc.Login(email, "password123", ClientInfo{IP: "10.0.0.1", UserAgent: agent})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	return resp.Token
+}
+
+func TestSessionsMencatatPerangkat(t *testing.T) {
+	svc := newTestService(t)
+	tokenA := daftarDanLogin(t, svc, "perangkat@example.com", "Panel/1.0")
+	tokenB, err := svc.Login("perangkat@example.com", "password123", ClientInfo{IP: "10.0.0.2", UserAgent: "Ponsel/2.0"})
+	if err != nil {
+		t.Fatalf("login kedua: %v", err)
+	}
+
+	user, err := svc.repo.FindByEmail("perangkat@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sesi, err := svc.Sessions(user.ID, tokenB.Token)
+	if err != nil {
+		t.Fatalf("sessions: %v", err)
+	}
+	if len(sesi) != 2 {
+		t.Fatalf("mau 2 sesi, dapat %d", len(sesi))
+	}
+	if !sesi[0].Current || sesi[0].UserAgent != "Ponsel/2.0" || sesi[0].IP != "10.0.0.2" {
+		t.Errorf("sesi terbaru harus yang sedang dipakai: %#v", sesi[0])
+	}
+	if sesi[1].Current || sesi[1].UserAgent != "Panel/1.0" {
+		t.Errorf("sesi lama tidak boleh ditandai current: %#v", sesi[1])
+	}
+
+	// Penanda current mengikuti token yang dipakai, bukan urutan.
+	sesiA, _ := svc.Sessions(user.ID, tokenA)
+	if !sesiA[1].Current || sesiA[0].Current {
+		t.Errorf("dengan token lama, sesi lama yang current: %#v", sesiA)
+	}
+
+	// Sesi pengguna lain tidak boleh terlihat.
+	lain := daftarDanLogin(t, svc, "lain@example.com", "Panel/1.0")
+	userLain, _ := svc.repo.FindByEmail("lain@example.com")
+	sesiLain, _ := svc.Sessions(userLain.ID, lain)
+	if len(sesiLain) != 1 {
+		t.Errorf("pengguna lain harus punya 1 sesi, dapat %d", len(sesiLain))
+	}
+	if err := svc.RevokeSession(userLain.ID, sesi[0].ID, lain); err != ErrSessionNotFound {
+		t.Errorf("mencabut sesi milik orang lain harus ErrSessionNotFound, dapat %v", err)
+	}
+}
+
+func TestChangePasswordMencabutSesiLain(t *testing.T) {
+	svc := newTestService(t)
+	tokenA := daftarDanLogin(t, svc, "ganti@example.com", "Panel/1.0")
+	loginB, _ := svc.Login("ganti@example.com", "password123", ClientInfo{IP: "10.0.0.9"})
+	user, _ := svc.repo.FindByEmail("ganti@example.com")
+
+	if err := svc.ChangePassword(user.ID, "salah-total", "passwordbaru", tokenA); err != ErrWrongPassword {
+		t.Errorf("kata sandi lama salah: dapat %v", err)
+	}
+	if err := svc.ChangePassword(user.ID, "password123", "pendek", tokenA); err != ErrWeakPassword {
+		t.Errorf("kata sandi baru terlalu pendek: dapat %v", err)
+	}
+	if err := svc.ChangePassword(user.ID, "password123", "password123", tokenA); err != ErrWeakPassword {
+		t.Errorf("kata sandi sama: dapat %v", err)
+	}
+
+	if err := svc.ChangePassword(user.ID, "password123", "passwordbaru", tokenA); err != nil {
+		t.Fatalf("ganti kata sandi: %v", err)
+	}
+	if _, err := svc.ValidateSession(tokenA); err != nil {
+		t.Errorf("sesi yang mengganti harus tetap hidup: %v", err)
+	}
+	if _, err := svc.ValidateSession(loginB.Token); err != ErrSessionNotFound {
+		t.Errorf("sesi lain harus dicabut: %v", err)
+	}
+	if _, err := svc.Login("ganti@example.com", "password123", ClientInfo{}); err != ErrInvalidCredentials {
+		t.Errorf("kata sandi lama harus ditolak: %v", err)
+	}
+	if _, err := svc.Login("ganti@example.com", "passwordbaru", ClientInfo{}); err != nil {
+		t.Errorf("kata sandi baru harus diterima: %v", err)
+	}
+}
+
+func TestRevokeSessionMenolakSesiSendiri(t *testing.T) {
+	svc := newTestService(t)
+	tokenA := daftarDanLogin(t, svc, "cabut@example.com", "Panel/1.0")
+	loginB, _ := svc.Login("cabut@example.com", "password123", ClientInfo{})
+	user, _ := svc.repo.FindByEmail("cabut@example.com")
+
+	sesi, _ := svc.Sessions(user.ID, tokenA)
+	var idSendiri, idLain string
+	for _, s := range sesi {
+		if s.Current {
+			idSendiri = s.ID
+		} else {
+			idLain = s.ID
+		}
+	}
+	if err := svc.RevokeSession(user.ID, idSendiri, tokenA); err != ErrCurrentSession {
+		t.Errorf("mencabut sesi sendiri: dapat %v", err)
+	}
+	if err := svc.RevokeSession(user.ID, idLain, tokenA); err != nil {
+		t.Fatalf("mencabut sesi lain: %v", err)
+	}
+	if _, err := svc.ValidateSession(loginB.Token); err != ErrSessionNotFound {
+		t.Errorf("sesi yang dicabut harus mati: %v", err)
+	}
+	if err := svc.RevokeSession(user.ID, idLain, tokenA); err != ErrSessionNotFound {
+		t.Errorf("mencabut dua kali: dapat %v", err)
+	}
+
+	n, err := svc.RevokeOtherSessions(user.ID, tokenA)
+	if err != nil || n != 0 {
+		t.Errorf("tidak ada sesi lain tersisa: n=%d err=%v", n, err)
+	}
+}
+
+func TestUpdateProfileNama(t *testing.T) {
+	svc := newTestService(t)
+	token := daftarDanLogin(t, svc, "profil@example.com", "Panel/1.0")
+	user, _ := svc.ValidateSession(token)
+
+	if _, err := svc.UpdateProfile(user.ID, "   "); err != ErrEmptyName {
+		t.Errorf("nama kosong: dapat %v", err)
+	}
+	hasil, err := svc.UpdateProfile(user.ID, "  Halim  ")
+	if err != nil {
+		t.Fatalf("ubah nama: %v", err)
+	}
+	if hasil.Name != "Halim" {
+		t.Errorf("nama harus dipangkas, dapat %q", hasil.Name)
+	}
+	if hasil.Email != "profil@example.com" {
+		t.Errorf("email tidak boleh berubah, dapat %q", hasil.Email)
 	}
 }

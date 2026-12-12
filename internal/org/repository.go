@@ -91,6 +91,39 @@ func (r *Repository) List(userID string) ([]Organization, error) {
 	return orgs, nil
 }
 
+// Membership is an organization together with the caller's role in it.
+type Membership struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+	Role string `json:"role"`
+}
+
+// ListMemberships returns the organizations of a user with their role, which
+// List does not carry.
+func (r *Repository) ListMemberships(userID string) ([]Membership, error) {
+	rows, err := r.db.Query(
+		`SELECT o.id, o.name, o.slug, om.role
+		 FROM organizations o
+		 JOIN organization_members om ON om.organization_id = o.id
+		 WHERE om.user_id = ?
+		 ORDER BY o.name`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("org: list memberships: %w", err)
+	}
+	defer rows.Close()
+
+	hasil := make([]Membership, 0, 2)
+	for rows.Next() {
+		var m Membership
+		if err := rows.Scan(&m.ID, &m.Name, &m.Slug, &m.Role); err != nil {
+			return nil, fmt.Errorf("org: scan membership: %w", err)
+		}
+		hasil = append(hasil, m)
+	}
+	return hasil, rows.Err()
+}
+
 // Delete removes an organization by ID.
 func (r *Repository) Delete(id string) error {
 	_, err := r.db.Exec(`DELETE FROM organizations WHERE id = ?`, id)

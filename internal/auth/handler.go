@@ -65,7 +65,15 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := h.svc.Login(req.Email, req.Password)
+	ip, _, errIP := net.SplitHostPort(r.RemoteAddr)
+	if errIP != nil {
+		ip = r.RemoteAddr
+	}
+	agentStandar := r.UserAgent()
+	if len(agentStandar) > 255 {
+		agentStandar = agentStandar[:255]
+	}
+	resp, err := h.svc.Login(req.Email, req.Password, ClientInfo{IP: ip, UserAgent: agentStandar})
 	if err != nil {
 		h.limiter.Fail(kunci)
 		writeError(w, http.StatusUnauthorized, "auth_failed", "invalid email or password")

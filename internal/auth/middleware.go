@@ -41,6 +41,7 @@ func Middleware(svc *Service) func(http.Handler) http.Handler {
 
 			ctx := context.WithValue(r.Context(), ContextUserKey, user)
 			ctx = requestctx.WithUserID(ctx, user.ID)
+			ctx = requestctx.WithToken(ctx, token)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -56,6 +57,7 @@ func OptionalMiddleware(svc *Service) func(http.Handler) http.Handler {
 				if user, err := svc.ValidateSession(token); err == nil {
 					ctx := context.WithValue(r.Context(), ContextUserKey, user)
 					ctx = requestctx.WithUserID(ctx, user.ID)
+					ctx = requestctx.WithToken(ctx, token)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -19,11 +20,14 @@ var (
 	ErrSessionNotFound    = errors.New("auth: session not found")
 	ErrEmailTaken         = errors.New("auth: email already registered")
 	ErrWeakPassword       = errors.New("auth: password too weak (minimum 8 characters)")
+	ErrWrongPassword      = errors.New("auth: current password is wrong")
+	ErrEmptyName          = errors.New("auth: name must not be empty")
+	ErrCurrentSession     = errors.New("auth: refuse to revoke the session that made the request")
 )
 
 // Service handles authentication business logic.
 type Service struct {
-	repo      *Repository
+	repo       *Repository
 	sessionTTL time.Duration
 }
 
@@ -61,8 +65,9 @@ func (s *Service) Register(name, email, password string) (*UserInfo, error) {
 	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email}, nil
 }
 
-// Login validates credentials and creates a session.
-func (s *Service) Login(email, password string) (*LoginResponse, error) {
+// Login validates credentials and creates a session. client records where the
+// session was opened so Settings can list and revoke it later.
+func (s *Service) Login(email, password string, client ClientInfo) (*LoginResponse, error) {
 	user, err := s.repo.FindByEmail(email)
 	if err != nil {
 		return nil, ErrInvalidCredentials
@@ -77,7 +82,7 @@ func (s *Service) Login(email, password string) (*LoginResponse, error) {
 		return nil, fmt.Errorf("auth: failed to generate token: %w", err)
 	}
 
-	session, err := s.repo.CreateSession(user.ID, token, time.Now().Add(s.sessionTTL))
+	session, err := s.repo.CreateSession(user.ID, token, time.Now().Add(s.sessionTTL), client)
 	if err != nil {
 		return nil, fmt.Errorf("auth: failed to create session: %w", err)
 	}
@@ -111,6 +116,117 @@ func (s *Service) ValidateSession(token string) (*UserInfo, error) {
 // Logout invalidates a session.
 func (s *Service) Logout(token string) error {
 	return s.repo.DeleteSession(token)
+}
+
+// UserByID returns the safe user representation, without the password hash.
+func (s *Service) UserByID(userID string) (*UserInfo, error) {
+	user, err := s.repo.FindByID(userID)
+	if err != nil {
+		return nil, ErrSessionNotFound
+	}
+	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email}, nil
+}
+
+// UpdateProfile changes the display name. Email is deliberately not editable
+// here: it is the login identifier, and changing it would need re-verification.
+func (s *Service) UpdateProfile(userID, name string) (*UserInfo, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, ErrEmptyName
+	}
+	if len(name) > 80 {
+		return nil, ErrEmptyName
+	}
+	if err := s.repo.UpdateName(userID, name); err != nil {
+		return nil, err
+	}
+	user, err := s.repo.FindByID(userID)
+	if err != nil {
+		return nil, fmt.Errorf("auth: reload user: %w", err)
+	}
+	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email}, nil
+}
+
+// ChangePassword verifies the current password, stores the new hash, and signs
+// out every other session so a stolen session cannot outlive the change. The
+// session that made the request keeps working.
+func (s *Service) ChangePassword(userID, current, next, currentToken string) error {
+	user, err := s.repo.FindByID(userID)
+	if err != nil {
+		return ErrSessionNotFound
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(current)); err != nil {
+		return ErrWrongPassword
+	}
+	if len(next) < 8 {
+		return ErrWeakPassword
+	}
+	if current == next {
+		return ErrWeakPassword
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("auth: failed to hash password: %w", err)
+	}
+	if err := s.repo.UpdatePassword(userID, string(hash)); err != nil {
+		return err
+	}
+	if _, err := s.repo.DeleteOtherSessions(userID, currentToken); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Sessions lists the user's live sessions and marks the caller's own.
+func (s *Service) Sessions(userID, currentToken string) ([]SessionInfo, error) {
+	sessions, err := s.repo.ListSessions(userID)
+	if err != nil {
+		return nil, err
+	}
+	hasil := make([]SessionInfo, 0, len(sessions))
+	for _, sesi := range sessions {
+		hasil = append(hasil, SessionInfo{
+			ID:        sesi.ID,
+			CreatedAt: sesi.CreatedAt,
+			ExpiresAt: sesi.ExpiresAt,
+			IP:        sesi.IP,
+			UserAgent: sesi.UserAgent,
+			Current:   sesi.Token == currentToken,
+		})
+	}
+	return hasil, nil
+}
+
+// RevokeSession signs out one session of the user. The current session is
+// refused: use logout, which also clears the panel's token.
+func (s *Service) RevokeSession(userID, sessionID, currentToken string) error {
+	sessions, err := s.repo.ListSessions(userID)
+	if err != nil {
+		return err
+	}
+	for _, sesi := range sessions {
+		if sesi.ID != sessionID {
+			continue
+		}
+		if sesi.Token == currentToken {
+			return ErrCurrentSession
+		}
+		dihapus, err := s.repo.DeleteSessionByID(userID, sessionID)
+		if err != nil {
+			return err
+		}
+		if dihapus == 0 {
+			return ErrSessionNotFound
+		}
+		return nil
+	}
+	return ErrSessionNotFound
+}
+
+// RevokeOtherSessions signs out everything except the caller's session.
+func (s *Service) RevokeOtherSessions(userID, currentToken string) (int64, error) {
+	return s.repo.DeleteOtherSessions(userID, currentToken)
 }
 
 // generateToken generates a cryptographically random hex token.

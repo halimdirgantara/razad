@@ -38,6 +38,7 @@ import (
 	"github.com/razad/razad/internal/projects"
 	"github.com/razad/razad/internal/proxy"
 	"github.com/razad/razad/internal/server"
+	"github.com/razad/razad/internal/settings"
 	"github.com/razad/razad/internal/ssl"
 	websocketpkg "github.com/razad/razad/internal/websocket"
 	"github.com/razad/razad/web"
@@ -76,6 +77,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)
 	}
+	startedAt := time.Now()
 
 	if *installFlag {
 		runInstall(cfg, installOpts{
@@ -158,6 +160,19 @@ func main() {
 		procRunnerCfg.Runner = "systemd"
 	}
 	procRunner := process.New(procRunnerCfg)
+
+	settingsHandler := settings.NewHandler(authSvc, orgRepo, settings.Info{
+		Version:           Version,
+		Mode:              cfg.Mode,
+		Port:              cfg.Port,
+		DataDir:           cfg.DataDir,
+		DBPath:            cfg.Database.DSN,
+		Runner:            procRunnerCfg.Runner,
+		SessionTTLMinutes: cfg.Auth.SessionTTLMinutes,
+		DiskWarnPercent:   cfg.Disk.WarnPercent,
+		DiskCritPercent:   cfg.Disk.CritPercent,
+		StartedAt:         startedAt,
+	})
 
 	// --- Health Collector ---
 	healthCollector := server.NewCollector(cfg.DataDir)
@@ -316,6 +331,11 @@ func main() {
 	})
 	protected.HandleFunc("/ws", wsHub.HandleConnection)
 	protected.HandleFunc("/api/v1/auth/me", authHandler.Me)
+	protected.HandleFunc("/api/v1/settings/profile", settingsHandler.Profile)
+	protected.HandleFunc("/api/v1/settings/password", settingsHandler.Password)
+	protected.HandleFunc("/api/v1/settings/sessions", settingsHandler.Sessions)
+	protected.HandleFunc("/api/v1/settings/sessions/", settingsHandler.Session)
+	protected.HandleFunc("/api/v1/system/info", settingsHandler.System)
 	protected.Handle("/api/v1/orgs", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
