@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import { onMount } from 'svelte';
+	import { api } from '$lib/api/client';
 
 	interface Props {
 		mobileOpen?: boolean;
@@ -7,6 +9,15 @@
 	}
 
 	let { mobileOpen = false, onNavigate }: Props = $props();
+
+	// Versi dibaca dari daemon supaya label di sidebar tidak tertinggal dari
+	// build yang benar-benar berjalan.
+	let versi = $state('');
+
+	onMount(async () => {
+		const res = await api.get<{ version: string }>('/system/info');
+		if (res.data?.version) versi = res.data.version;
+	});
 
 	const navItems = [
 		{ href: '/', label: 'Dashboard', icon: '◉' },
@@ -51,7 +62,7 @@
 	<div class="sidebar-brand">
 		<img class="brand-logo" src="/razad-logo.png" alt="Razad" />
 		<span class="brand-name">Razad</span>
-		<span class="brand-version">v0.1</span>
+		{#if versi}<span class="brand-version">{versi}</span>{/if}
 		<button class="sidebar-close" type="button" aria-label="Close navigation" onclick={onNavigate}>✕</button>
 	</div>
 	<nav class="sidebar-nav">
