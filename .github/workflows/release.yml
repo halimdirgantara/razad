@@ -112,7 +112,7 @@ jobs:
           docker run --rm --platform linux/arm64 \
             -v "$PWD":/src -w /src \
             -e RELEASE_TAG -e BIN \
-            golang:1.26-bookworm bash -lc '
+            golang:1.26-bookworm bash -c '
               set -e
               apt-get update -qq
               apt-get install -y -qq --no-install-recommends gcc libc6-dev >/dev/null
