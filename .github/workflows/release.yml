@@ -66,10 +66,14 @@ jobs:
           - arch: amd64
             cc: gcc
             cross_pkg: ''
+            sysroot: ''
             binary: razad-daemon
           - arch: arm64
             cc: aarch64-linux-gnu-gcc
             cross_pkg: gcc-aarch64-linux-gnu
+            # Ubuntu's cross gcc has an empty default sysroot, so the target
+            # headers and libs must be named or it picks up the host glibc.
+            sysroot: /usr/aarch64-linux-gnu
             binary: razad-daemon-linux-arm64
     steps:
       - uses: actions/checkout@v4
@@ -107,11 +111,18 @@ jobs:
           GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: '1'
           CC: ${{ matrix.cc }}
+          CGO_CFLAGS: ${{ matrix.sysroot != '' && format('--sysroot={0}', matrix.sysroot) || '' }}
+          CGO_LDFLAGS: ${{ matrix.sysroot != '' && format('--sysroot={0}', matrix.sysroot) || '' }}
         run: |
           go build -trimpath \
             -ldflags "-s -w -X main.Version=${RELEASE_TAG}" \
             -o "${{ matrix.binary }}" ./cmd/razad-daemon
-          ./${{ matrix.binary }} -version
+          if [ "${{ matrix.arch }}" = "$(go env GOHOSTARCH)" ]; then
+            ./${{ matrix.binary }} -version
+          else
+            file "${{ matrix.binary }}" | grep -q 'ARM aarch64'
+            echo "cross-built for ${{ matrix.arch }}"
+          fi
 
       - name: Package
         run: |
