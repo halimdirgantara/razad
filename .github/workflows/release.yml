@@ -66,14 +66,17 @@ jobs:
           - arch: amd64
             cc: gcc
             cross_pkg: ''
-            sysroot: ''
+            cflags: ''
+            ldflags: ''
             binary: razad-daemon
           - arch: arm64
             cc: aarch64-linux-gnu-gcc
             cross_pkg: gcc-aarch64-linux-gnu
-            # Ubuntu's cross gcc has an empty default sysroot, so the target
-            # headers and libs must be named or it picks up the host glibc.
-            sysroot: /usr/aarch64-linux-gnu
+            # Ubuntu's cross gcc does not put the target include/lib dirs on
+            # its default search path; spell them out or cgo picks up the
+            # host glibc and fails on bits/wordsize.h.
+            cflags: -I/usr/aarch64-linux-gnu/include
+            ldflags: -L/usr/aarch64-linux-gnu/lib
             binary: razad-daemon-linux-arm64
     steps:
       - uses: actions/checkout@v4
@@ -111,8 +114,8 @@ jobs:
           GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: '1'
           CC: ${{ matrix.cc }}
-          CGO_CFLAGS: ${{ matrix.sysroot != '' && format('--sysroot={0}', matrix.sysroot) || '' }}
-          CGO_LDFLAGS: ${{ matrix.sysroot != '' && format('--sysroot={0}', matrix.sysroot) || '' }}
+          CGO_CFLAGS: ${{ matrix.cflags }}
+          CGO_LDFLAGS: ${{ matrix.ldflags }}
         run: |
           go build -trimpath \
             -ldflags "-s -w -X main.Version=${RELEASE_TAG}" \
