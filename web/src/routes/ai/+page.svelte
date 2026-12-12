@@ -26,7 +26,19 @@
 		has_key: boolean;
 		updated_at?: string;
 	};
-	type Pesan = { role: 'user' | 'assistant'; text: string; tools?: ToolTrace[] };
+	type PendingAction = {
+		id: string;
+		tool: string;
+		summary: string;
+		expires_at: string;
+	};
+	type Pesan = {
+		role: 'user' | 'assistant';
+		text: string;
+		tools?: ToolTrace[];
+		pending?: PendingAction | null;
+		pendingBusy?: boolean;
+	};
 
 	let presets = $state<Preset[]>([]);
 	let tools = $state<ToolSpec[]>([]);
@@ -155,7 +167,7 @@
 		mengirim = true;
 		error = '';
 		try {
-			const res = await api.post<{ reply: string; tools: ToolTrace[] }>('/ai/chat', { message: isi });
+			const res = await api.post<{ reply: string; tools: ToolTrace[]; pending?: PendingAction }>('/ai/chat', { message: isi });
 			if (res.error) {
 				error = res.error.message;
 				pesan = [...pesan, { role: 'assistant', text: 'I could not answer: ' + res.error.message }];
@@ -163,13 +175,65 @@
 			}
 			pesan = [
 				...pesan,
-				{ role: 'assistant', text: res.data?.reply ?? '(empty reply)', tools: res.data?.tools ?? [] }
+				{
+					role: 'assistant',
+					text: res.data?.reply ?? '(empty reply)',
+					tools: res.data?.tools ?? [],
+					pending: res.data?.pending ?? null
+				}
 			];
 		} catch {
 			error = 'Cannot reach the daemon';
 		} finally {
 			mengirim = false;
 		}
+	}
+
+	function ubahPesan(i: number, patch: Partial<Pesan>) {
+		pesan = pesan.map((p, idx) => (idx === i ? { ...p, ...patch } : p));
+	}
+
+	function waktuKedaluwarsa(iso: string) {
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return 'in a few minutes';
+		return 'until ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+	}
+
+	async function konfirmasi(i: number, m: Pesan) {
+		if (!m.pending || m.pendingBusy) return;
+		const act = m.pending;
+		ubahPesan(i, { pendingBusy: true });
+		const res = await api.post<{ ok: boolean; result: string }>(`/ai/actions/${act.id}/confirm`, {});
+		if (res.error) {
+			ubahPesan(i, {
+				pending: null,
+				pendingBusy: false,
+				text: m.text + `\n\n${act.summary} failed: ${res.error.message}`
+			});
+			return;
+		}
+		ubahPesan(i, {
+			pending: null,
+			pendingBusy: false,
+			text: m.text + `\n\nConfirmed. ${res.data?.result ?? 'Done.'}`
+		});
+	}
+
+	async function batalkan(i: number, m: Pesan) {
+		if (!m.pending || m.pendingBusy) return;
+		const act = m.pending;
+		ubahPesan(i, { pendingBusy: true });
+		const res = await api.post<{ ok: boolean }>(`/ai/actions/${act.id}/cancel`, {});
+		if (res.error) {
+			ubahPesan(i, { pendingBusy: false });
+			error = res.error.message;
+			return;
+		}
+		ubahPesan(i, {
+			pending: null,
+			pendingBusy: false,
+			text: m.text + `\n\n${act.summary} was cancelled. Nothing ran.`
+		});
 	}
 
 	function labelProvider(id: string) {
@@ -323,6 +387,33 @@
 				{#each pesan as m, i (i)}
 					<div class="balon {m.role}">
 						<p class="isi-pesan">{m.text}</p>
+						{#if m.pending}
+							<div class="konfirmasi">
+								<p class="konfirmasi-judul">Approval needed</p>
+								<p class="konfirmasi-aksi">{m.pending.summary}</p>
+								<p class="konfirmasi-catatan">
+									Nothing has run yet. This request waits {waktuKedaluwarsa(m.pending.expires_at)}.
+								</p>
+								<div class="konfirmasi-tombol">
+									<Button
+										variant="primary"
+										size="sm"
+										disabled={m.pendingBusy}
+										onclick={() => konfirmasi(i, m)}
+									>
+										{m.pendingBusy ? 'Working…' : 'Confirm'}
+									</Button>
+									<Button
+										variant="ghost"
+										size="sm"
+										disabled={m.pendingBusy}
+										onclick={() => batalkan(i, m)}
+									>
+										Cancel
+									</Button>
+								</div>
+							</div>
+						{/if}
 						{#if m.tools && m.tools.length > 0}
 							<div class="alat">
 								{#each m.tools as t (t.name + i)}
@@ -358,7 +449,7 @@
 			</form>
 			<p class="text-muted meta kaki">
 				The assistant can use {tools.length} tools: {tools.map((t) => t.name).join(', ')}. It cannot
-				delete apps or run shell commands.
+				delete apps or run shell commands, and deploy, restart, and stop wait for your confirmation.
 			</p>
 		</Card>
 	{:else if !ubah}
@@ -600,6 +691,34 @@
 		gap: 0.3rem;
 		font-size: var(--font-size-sm);
 		color: var(--text-secondary);
+	}
+	.konfirmasi {
+		margin-top: var(--space-3);
+		padding: var(--space-3);
+		border: 1px solid color-mix(in srgb, var(--warning, #d29922) 45%, var(--border));
+		background: color-mix(in srgb, var(--warning, #d29922) 10%, transparent);
+		border-radius: var(--radius-sm);
+	}
+	.konfirmasi-judul {
+		margin: 0;
+		font-size: var(--font-size-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		color: var(--warning, #d29922);
+	}
+	.konfirmasi-aksi {
+		margin: 0.25rem 0 0;
+		font-weight: var(--font-weight-medium);
+	}
+	.konfirmasi-catatan {
+		margin: 0.25rem 0 var(--space-3);
+		font-size: var(--font-size-xs);
+		color: var(--text-muted);
+	}
+	.konfirmasi-tombol {
+		display: flex;
+		gap: var(--space-2);
+		flex-wrap: wrap;
 	}
 	@media (max-width: 720px) {
 		.dua,

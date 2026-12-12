@@ -488,6 +488,7 @@ func main() {
 	protected.HandleFunc("/api/v1/ai/settings", aiHandler.Settings)
 	protected.HandleFunc("/api/v1/ai/test", aiHandler.Test)
 	protected.HandleFunc("/api/v1/ai/chat", aiHandler.Chat)
+	protected.HandleFunc("/api/v1/ai/actions/", aiHandler.Action)
 
 	protected.HandleFunc("/api/v1/proxy/render", proxyHandler.Render)
 	protected.HandleFunc("/api/v1/proxy/apply", proxyHandler.Apply)

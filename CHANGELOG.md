@@ -2,6 +2,26 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.11.0] - 2026-12-12
+
+### Added
+- **Confirmed assistant actions.** `deploy_app`, `restart_app`, and `stop_app` no longer run while the
+  model is thinking. The chat answer carries a `pending` action and the panel shows an Approval needed
+  card with Confirm and Cancel; the action is executed only by `POST /api/v1/ai/actions/{id}/confirm`.
+- `POST /api/v1/ai/actions/{id}/cancel` drops a staged action without running it.
+- Both decisions are audited as `ai.action.confirm` and `ai.action.cancel`; a failed confirmed action
+  records its error too.
+
+### Changed
+- A staged action belongs to the user who asked, expires after five minutes, and can be confirmed once;
+  the second attempt answers `404 action_not_found`. Another user cannot confirm it.
+- Only one action may wait per user at a time; a second risky call answers `409 action_pending` so the
+  model cannot queue a pile of deploys behind one click.
+- The model receives `awaiting_confirmation` as the tool result and is instructed not to claim the
+  action ran. The safety notes in `GET /api/v1/ai` say the same.
+- Confirming runs the exact same tool with the caller's identity, so ownership and organization
+  policies still apply; a refusal is returned as `422 action_failed`.
+
 ## [0.10.0] - 2026-12-12
 
 ### Added
@@ -247,6 +267,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.11.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.11.0
 [0.10.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.10.0
 [0.9.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.9.0
 [0.8.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.8.0

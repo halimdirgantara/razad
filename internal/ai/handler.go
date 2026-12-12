@@ -154,3 +154,55 @@ func tulisGalatProvider(w http.ResponseWriter, err error) {
 		api.WriteError(w, http.StatusBadGateway, "provider_error", err.Error())
 	}
 }
+
+// Action handles POST /api/v1/ai/actions/{id}/confirm and .../cancel.
+func (h *Handler) Action(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
+		return
+	}
+	id, ok := userID(w, r)
+	if !ok {
+		return
+	}
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/ai/actions/"), "/")
+	bagian := strings.Split(rest, "/")
+	if len(bagian) != 2 || bagian[0] == "" {
+		api.WriteError(w, http.StatusNotFound, "not_found", "unknown action route")
+		return
+	}
+	actionID, keputusan := bagian[0], bagian[1]
+
+	switch keputusan {
+	case "confirm":
+		hasil, err := h.svc.ConfirmAction(r.Context(), id, actionID)
+		if err != nil {
+			tulisGalatAksi(w, err)
+			return
+		}
+		api.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "result": hasil})
+	case "cancel":
+		if err := h.svc.CancelAction(r.Context(), id, actionID); err != nil {
+			tulisGalatAksi(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		api.WriteError(w, http.StatusNotFound, "not_found", "unknown action route")
+	}
+}
+
+func tulisGalatAksi(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrActionNotFound):
+		api.WriteError(w, http.StatusNotFound, "action_not_found", err.Error())
+	case errors.Is(err, ErrActionExpired):
+		api.WriteError(w, http.StatusGone, "action_expired", err.Error())
+	case errors.Is(err, ErrActionFailed):
+		api.WriteError(w, http.StatusUnprocessableEntity, "action_failed", err.Error())
+	case errors.Is(err, ErrActionPending):
+		api.WriteError(w, http.StatusConflict, "action_pending", err.Error())
+	default:
+		api.WriteError(w, http.StatusInternalServerError, "action_failed", "could not handle the action")
+	}
+}

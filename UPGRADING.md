@@ -4,6 +4,26 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.11.0 — 2026-12-12
+
+Tidak ada migrasi dan tidak ada variabel lingkungan baru.
+
+### Yang berubah
+
+- Aksi berisiko dari asisten (`deploy_app`, `restart_app`, `stop_app`) tidak lagi dijalankan saat model
+  berpikir. Panel menampilkan kartu **Approval needed**; aksi baru berjalan setelah **Confirm**.
+- Endpoint baru: `POST /api/v1/ai/actions/{id}/confirm` dan `POST /api/v1/ai/actions/{id}/cancel`.
+- Aksi berlaku lima menit, hanya untuk pengguna yang memintanya, dan hanya bisa dipakai sekali
+  (`404 action_not_found` pada percobaan kedua). Satu pengguna hanya boleh punya satu aksi menunggu;
+  panggilan berisiko berikutnya dijawab `409 action_pending`.
+- Konfirmasi menjalankan tool yang sama dengan identitas pemanggil, jadi kepemilikan app dan kebijakan
+  organisasi tetap berlaku; kegagalan dijawab `422 action_failed`.
+- Keputusan dicatat sebagai `ai.action.confirm` / `ai.action.cancel`.
+
+### Rollback
+
+Pasang binary v0.10.0 seperti biasa. Tidak ada perubahan skema.
+
 ## v0.10.0 — 2026-12-12
 
 Tidak ada migrasi dan tidak ada variabel lingkungan baru.

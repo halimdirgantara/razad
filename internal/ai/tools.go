@@ -14,6 +14,9 @@ import (
 type toolDef struct {
 	Spec ToolSpec
 	Run  func(ctx context.Context, userID string, args json.RawMessage) (string, error)
+	// Risky tools change what is running: the loop stages them and waits for
+	// the user to confirm in the panel instead of running them inline.
+	Risky bool
 }
 
 func skema(props map[string]any, wajib ...string) map[string]any {
@@ -142,6 +145,7 @@ func (s *Service) tools() []toolDef {
 				Description: "Run the deploy pipeline for an app. Use only when the user explicitly asks to deploy or redeploy. The call returns after the pipeline finishes and may take a while.",
 				Schema:      skema(map[string]any{"app_id": stringProp("Application id")}, "app_id"),
 			},
+			Risky: true,
 			Run: func(ctx context.Context, userID string, args json.RawMessage) (string, error) {
 				var in struct {
 					AppID string `json:"app_id"`
@@ -162,6 +166,7 @@ func (s *Service) tools() []toolDef {
 				Description: "Restart a running app process, for example after it crashed or a log shows it is wedged.",
 				Schema:      skema(map[string]any{"app_id": stringProp("Application id")}, "app_id"),
 			},
+			Risky: true,
 			Run: func(ctx context.Context, userID string, args json.RawMessage) (string, error) {
 				var in struct {
 					AppID string `json:"app_id"`
@@ -182,6 +187,7 @@ func (s *Service) tools() []toolDef {
 				Description: "Stop a running app. This takes the site down; use only when the user asks.",
 				Schema:      skema(map[string]any{"app_id": stringProp("Application id")}, "app_id"),
 			},
+			Risky: true,
 			Run: func(ctx context.Context, userID string, args json.RawMessage) (string, error) {
 				var in struct {
 					AppID string `json:"app_id"`
