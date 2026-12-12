@@ -127,6 +127,7 @@ func main() {
 
 	// --- Audit ---
 	auditSvc := audit.NewService(db)
+	policySvc := policies.NewService(policies.NewRepository(db))
 	auditHandler := audit.NewHandler(auditSvc)
 
 	// --- Auth ---
@@ -188,6 +189,7 @@ func main() {
 	appRepo := app.NewRepository(db)
 	appSvc := app.NewService(appRepo, procRunner, enc, cfg.DataDir)
 	appSvc.SetAuditor(auditSvc)
+	appSvc.SetPolicyGuard(policySvc)
 	appSvc.SetLogStreamer(logStreamer)
 	appHandler := app.NewHandler(appSvc)
 
@@ -222,6 +224,7 @@ func main() {
 	deploymentSvc := deployments.NewService(deployments.NewAppAdapter(appRepo, appSvc))
 	deploymentSvc.SetAuditor(auditSvc)
 	deploymentHandler := deployments.NewHandler(deploymentSvc)
+	deploymentHandler.SetPolicies(policySvc)
 
 	// --- Jobs ---
 	jobRepo := job.NewRepository(db)
@@ -302,7 +305,7 @@ func main() {
 		TickSeconds: int(job.TickInterval.Seconds()),
 		StartedAt:   startedAt,
 	})
-	policiesHandler := policies.NewHandler(policies.Info{
+	policiesHandler := policies.NewHandler(policySvc, policies.Info{
 		DiskWarnPercent:   cfg.Disk.WarnPercent,
 		DiskCritPercent:   cfg.Disk.CritPercent,
 		SessionTTLMinutes: cfg.Auth.SessionTTLMinutes,
@@ -310,6 +313,7 @@ func main() {
 		AutoMigrate:       cfg.AutoMigrate,
 		Runner:            procRunnerCfg.Runner,
 	})
+	policiesHandler.SetAuditor(auditSvc)
 	diskHandler := disk.NewHandler(diskSvc)
 	jobHandler := job.NewHandler(jobSvc)
 	// Defaults are created once; a fresh install gets both without setup.
@@ -359,6 +363,7 @@ func main() {
 	protected.HandleFunc("/api/v1/system/services", servicesHandler.List)
 	protected.HandleFunc("/api/v1/events", eventsHandler.List)
 	protected.HandleFunc("/api/v1/policies", policiesHandler.List)
+	protected.HandleFunc("/api/v1/policies/", policiesHandler.Item)
 	protected.Handle("/api/v1/orgs", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:

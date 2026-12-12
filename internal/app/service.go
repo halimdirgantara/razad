@@ -19,6 +19,7 @@ import (
 	"github.com/razad/razad/internal/crypto"
 	"github.com/razad/razad/internal/domain"
 	"github.com/razad/razad/internal/process"
+	"github.com/razad/razad/internal/requestctx"
 	runtimepkg "github.com/razad/razad/internal/runtime"
 )
 
@@ -42,6 +43,7 @@ type Service struct {
 	audit        *audit.Service
 	dataDir      string
 	logStreams   LogStreamer
+	policyGuard  PolicyGuard
 	deployFailed func(appID, appName, deploymentID, message string)
 }
 
@@ -67,8 +69,37 @@ func (s *Service) SetDeployFailureHook(f func(appID, appName, deploymentID, mess
 }
 
 // SetLogStreamer attaches a log streamer to the service.
+// PolicyGuard answers whether the organization may start another app. The
+// policies service implements it; keeping it an interface here avoids an import
+// cycle between app and policies.
+type PolicyGuard interface {
+	CheckStart(orgID, runtime string, running int) error
+}
+
+// SetPolicyGuard installs the organization guard consulted before deploy and
+// restart.
+func (s *Service) SetPolicyGuard(g PolicyGuard) { s.policyGuard = g }
+
 func (s *Service) SetLogStreamer(streamer LogStreamer) {
 	s.logStreams = streamer
+}
+
+// periksaKebijakan asks the organization guard before starting anything. A
+// context without an organization (background jobs) is not blocked here; the
+// HTTP handlers enforce the same policies for user-initiated actions.
+func (s *Service) periksaKebijakan(ctx context.Context, runtime string) error {
+	if s.policyGuard == nil {
+		return nil
+	}
+	orgID := requestctx.OrgID(ctx)
+	if orgID == "" {
+		return nil
+	}
+	running, err := s.repo.CountRunningInOrg(orgID)
+	if err != nil {
+		return err
+	}
+	return s.policyGuard.CheckStart(orgID, runtime, running)
 }
 
 func (s *Service) recordAudit(ctx context.Context, actorID, action, entityType, entityID string, metadata map[string]any) {
@@ -139,6 +170,10 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 	app, err := s.repo.FindByIDForUser(userID, appID)
 	if err != nil {
 		return nil, ErrNotFound
+	}
+
+	if err := s.periksaKebijakan(ctx, app.Runtime); err != nil {
+		return nil, err
 	}
 
 	if err := s.repo.UpdateStatus(appID, "deploying"); err != nil {
@@ -366,6 +401,10 @@ func (s *Service) Restart(ctx context.Context, userID, appID string) (*domain.Ap
 	app, err := s.repo.FindByIDForUser(userID, appID)
 	if err != nil {
 		return nil, ErrNotFound
+	}
+
+	if err := s.periksaKebijakan(ctx, app.Runtime); err != nil {
+		return nil, err
 	}
 
 	if err := s.proc.Restart(ctx, appID); err != nil {

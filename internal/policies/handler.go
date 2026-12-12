@@ -5,12 +5,15 @@
 package policies
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/razad/razad/internal/api"
+	"github.com/razad/razad/internal/audit"
 	"github.com/razad/razad/internal/auth"
 	"github.com/razad/razad/internal/backup"
 	"github.com/razad/razad/internal/job"
@@ -27,24 +30,39 @@ type Info struct {
 	Runner            string
 }
 
-// Policy is one enforced rule.
+// Policy is one enforced rule. The three organization-level rows carry
+// Editable and the value currently in force; the rest are daemon facts.
 type Policy struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Value       string `json:"value"`
-	Scope       string `json:"scope"`
-	Source      string `json:"source"`
-	Enforcement string `json:"enforcement"`
-	Status      string `json:"status"`
+	ID           string     `json:"id"`
+	Title        string     `json:"title"`
+	Value        string     `json:"value"`
+	Scope        string     `json:"scope"`
+	Source       string     `json:"source"`
+	Enforcement  string     `json:"enforcement"`
+	Status       string     `json:"status"`
+	Kind         string     `json:"kind,omitempty"`
+	DefaultValue string     `json:"default_value,omitempty"`
+	Editable     bool       `json:"editable"`
+	Overridden   bool       `json:"overridden"`
+	UpdatedBy    string     `json:"updated_by,omitempty"`
+	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
 }
 
-// Handler serves GET /api/v1/policies.
+// Handler serves /api/v1/policies.
 type Handler struct {
-	info Info
+	info    Info
+	svc     *Service
+	auditor *audit.Service
 }
 
-// NewHandler builds the policy list handler.
-func NewHandler(info Info) *Handler { return &Handler{info: info} }
+// NewHandler builds the policy handler. svc stores the per-organization
+// overrides; without an organization the list is read-only.
+func NewHandler(svc *Service, info Info) *Handler {
+	return &Handler{svc: svc, info: info}
+}
+
+// SetAuditor attaches the audit recorder used for override changes.
+func (h *Handler) SetAuditor(a *audit.Service) { h.auditor = a }
 
 // durasiMenit renders a duration in the unit an operator thinks in, instead of
 // Go's "5m0s".
@@ -198,9 +216,104 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	orgID := requestctx.OrgID(r.Context())
+	daftar := h.daftar()
+	if h.svc != nil && orgID != "" {
+		efektif, err := h.svc.Effective(orgID)
+		if err != nil {
+			api.WriteError(w, http.StatusInternalServerError, "internal_error", "cannot read policy overrides")
+			return
+		}
+		for _, e := range efektif {
+			daftar = append(daftar, Policy{
+				ID:           e.Spec.Key,
+				Title:        e.Spec.Title,
+				Value:        e.Value,
+				Scope:        "organization",
+				Source:       "override",
+				Enforcement:  e.Spec.Enforcement,
+				Status:       "active",
+				Kind:         e.Spec.Kind,
+				DefaultValue: e.Default,
+				Editable:     true,
+				Overridden:   e.Overridden,
+				UpdatedBy:    e.UpdatedBy,
+				UpdatedAt:    e.UpdatedAt,
+			})
+		}
+	}
+
 	api.WriteJSON(w, http.StatusOK, map[string]any{
-		"policies": h.daftar(),
-		"editable": false,
+		"policies": daftar,
+		"editable": h.svc != nil && orgID != "",
 		"updated":  time.Now().UTC(),
 	})
+}
+
+// Item handles PUT and DELETE /api/v1/policies/{key}: set an override or drop
+// it so the policy falls back to its default.
+func (h *Handler) Item(w http.ResponseWriter, r *http.Request) {
+	userID := requestctx.UserID(r.Context())
+	if userID == "" {
+		api.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+	orgID := requestctx.OrgID(r.Context())
+	if orgID == "" {
+		api.WriteError(w, http.StatusBadRequest, "missing_org", "no active organization")
+		return
+	}
+	key := strings.TrimPrefix(r.URL.Path, "/api/v1/policies/")
+	key = strings.Trim(key, "/")
+	if key == "" {
+		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing policy key")
+		return
+	}
+
+	switch r.Method {
+	case http.MethodPut, http.MethodPatch:
+		var body struct {
+			Value string `json:"value"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&body); err != nil {
+			api.WriteError(w, http.StatusBadRequest, "invalid_body", "body must be JSON with a value")
+			return
+		}
+		if err := h.svc.Set(orgID, key, body.Value, userID); err != nil {
+			tulisGalatKebijakan(w, err)
+			return
+		}
+		if h.auditor != nil {
+			_ = h.auditor.Record(r.Context(), userID, "policy.update", "policy", key, map[string]any{
+				"organization_id": orgID, "value": body.Value,
+			})
+		}
+		w.WriteHeader(http.StatusNoContent)
+
+	case http.MethodDelete:
+		if err := h.svc.Delete(orgID, key); err != nil {
+			tulisGalatKebijakan(w, err)
+			return
+		}
+		if h.auditor != nil {
+			_ = h.auditor.Record(r.Context(), userID, "policy.reset", "policy", key, map[string]any{
+				"organization_id": orgID,
+			})
+		}
+		w.WriteHeader(http.StatusNoContent)
+
+	default:
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use PUT or DELETE")
+	}
+}
+
+func tulisGalatKebijakan(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrUnknownPolicy):
+		api.WriteError(w, http.StatusNotFound, "unknown_policy", err.Error())
+	case errors.Is(err, ErrInvalidValue):
+		api.WriteError(w, http.StatusBadRequest, "invalid_value", err.Error())
+	default:
+		api.WriteError(w, http.StatusInternalServerError, "internal_error", "cannot save the policy")
+	}
 }

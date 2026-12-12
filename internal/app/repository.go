@@ -305,6 +305,21 @@ func (r *Repository) FindByIDForUser(userID, id string) (*domain.App, error) {
 	return scanApp(row)
 }
 
+// CountRunningInOrg counts the apps currently running for an organization,
+// which the policy guard needs before a deploy or restart.
+func (r *Repository) CountRunningInOrg(orgID string) (int, error) {
+	var n int
+	err := r.db.QueryRow(
+		`SELECT COUNT(*)
+		 FROM apps a
+		 JOIN projects p ON p.id = a.project_id
+		 WHERE p.organization_id = ? AND a.status = 'running'`, orgID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("app: count running in org: %w", err)
+	}
+	return n, nil
+}
+
 // RecentDeployment is one deployment joined with its app's name, used by the
 // global Deployments page.
 type RecentDeployment struct {

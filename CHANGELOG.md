@@ -2,6 +2,16 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.4.0] - 2026-12-12
+
+### Added
+- Per-organization policy overrides (migration `0008_policy_overrides`): `deploy_disabled` (pause every deploy in the organization), `max_running_apps` (cap concurrent apps, 0 = no limit), and `allowed_runtimes` (only deploy detected runtimes on the list). `PUT`/`PATCH /api/v1/policies/{key}` stores an override, `DELETE` drops it, and every change is written to the audit log as `policy.update` / `policy.reset`.
+- Enforcement is real, not a form: deploy, restart, redeploy, and rollback answer `403 policy_denied` with the reason when the organization's policy refuses; a runtime the detector reports as `unknown` is never guessed into a denial.
+- The Policies page splits into organization policies (with a checkbox, a number input, or runtime checkboxes, Save, and Reset) and the daemon guardrails that stay read-only.
+
+### Changed
+- `app.Service` gained `SetPolicyGuard`; the guard runs before a deploy or restart and counts running apps per organization. The deployment handler checks the same guard for rollback and redeploy, so the background pipeline cannot bypass a paused organization.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added
@@ -92,6 +102,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.4.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.4.0
 [0.3.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.3.0
 [0.2.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.2.0
 [0.1.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.1.0

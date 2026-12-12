@@ -8,11 +8,38 @@ import (
 
 	"github.com/razad/razad/internal/api"
 	"github.com/razad/razad/internal/auth"
+	"github.com/razad/razad/internal/requestctx"
 )
 
 // Handler exposes deployment endpoints.
 type Handler struct {
-	svc *Service
+	svc    *Service
+	policy PolicyGuard
+}
+
+// PolicyGuard is the organization check consulted before a rollback or
+// redeploy. The policies service implements it.
+type PolicyGuard interface {
+	DeployDisabled(orgID string) error
+}
+
+// SetPolicies installs the organization guard.
+func (h *Handler) SetPolicies(g PolicyGuard) { h.policy = g }
+
+// izinMulai refuses the action when the organization has paused deploys.
+func (h *Handler) izinMulai(w http.ResponseWriter, r *http.Request) bool {
+	if h.policy == nil {
+		return true
+	}
+	orgID := requestctx.OrgID(r.Context())
+	if orgID == "" {
+		return true
+	}
+	if err := h.policy.DeployDisabled(orgID); err != nil {
+		api.WriteError(w, http.StatusForbidden, "policy_denied", err.Error())
+		return false
+	}
+	return true
 }
 
 // NewHandler creates a deployments HTTP handler.
@@ -95,6 +122,9 @@ func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
 		return
 	}
+	if !h.izinMulai(w, r) {
+		return
+	}
 	id := extractID(r.URL.Path, "/api/v1/deployments/")
 	id = strings.TrimSuffix(id, "/rollback")
 	if id == "" {
@@ -128,6 +158,9 @@ func (h *Handler) Redeploy(w http.ResponseWriter, r *http.Request) {
 	userID := auth.GetUserID(r)
 	if userID == "" {
 		api.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+	if !h.izinMulai(w, r) {
 		return
 	}
 	id := extractID(r.URL.Path, "/api/v1/apps/")

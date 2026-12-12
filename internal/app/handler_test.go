@@ -15,10 +15,10 @@ func TestDeploymentsHandlerReturnsRecentDeployments(t *testing.T) {
 	h := NewHandler(svc)
 
 	created, err := svc.Create(testUserID, CreateAppRequest{
-		Name: "detail-test",
+		Name:      "detail-test",
 		ProjectID: testProjectID,
-		Runtime: "node",
-		StartCmd: "sleep 2",
+		Runtime:   "node",
+		StartCmd:  "sleep 2",
 	})
 	if err != nil {
 		t.Fatalf("Create failed: %v", err)

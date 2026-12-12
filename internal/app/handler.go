@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/razad/razad/internal/api"
 	"github.com/razad/razad/internal/auth"
 	"github.com/razad/razad/internal/domain"
+	"github.com/razad/razad/internal/policies"
 )
 
 // Handler exposes app-related HTTP endpoints.
@@ -132,7 +134,7 @@ func (h *Handler) Deploy(w http.ResponseWriter, r *http.Request) {
 
 	app, err := h.svc.Deploy(r.Context(), userID, id)
 	if err != nil {
-		api.WriteError(w, http.StatusForbidden, "deploy_failed", err.Error())
+		tulisGalatMulai(w, "deploy_failed", err)
 		return
 	}
 
@@ -178,7 +180,7 @@ func (h *Handler) Restart(w http.ResponseWriter, r *http.Request) {
 
 	app, err := h.svc.Restart(r.Context(), userID, id)
 	if err != nil {
-		api.WriteError(w, http.StatusForbidden, "restart_failed", err.Error())
+		tulisGalatMulai(w, "restart_failed", err)
 		return
 	}
 
@@ -420,4 +422,17 @@ func extractProjectID(path string) string {
 		return parts[4]
 	}
 	return ""
+}
+
+// tulisGalatMulai maps a refused start to policy_denied so the panel can say
+// why instead of showing a generic failure.
+func tulisGalatMulai(w http.ResponseWriter, code string, err error) {
+	switch {
+	case errors.Is(err, policies.ErrDeployDisabled),
+		errors.Is(err, policies.ErrRuntimeNotAllowed),
+		errors.Is(err, policies.ErrTooManyApps):
+		api.WriteError(w, http.StatusForbidden, "policy_denied", err.Error())
+	default:
+		api.WriteError(w, http.StatusForbidden, code, err.Error())
+	}
 }

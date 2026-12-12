@@ -4,6 +4,31 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.4.0 — 2026-12-12
+
+Kebijakan kini bisa diubah per organisasi dari halaman Policies. Tidak ada variabel
+lingkungan baru.
+
+### Langkah upgrade
+
+1. Hentikan layanan, backup, pasang binary baru, nyalakan lagi.
+2. Migrasi `0008_policy_overrides` berjalan otomatis dan hanya menambah satu tabel; untuk
+   manual: `razad-daemon -migrate-status` lalu `-migrate`.
+
+### Yang berubah dan perlu diketahui
+
+- Tiga kebijakan bisa diubah per organisasi: `deploy_disabled` (jeda semua deploy),
+  `max_running_apps` (batas app berjalan, 0 = tanpa batas), dan `allowed_runtimes`
+  (hanya runtime terdeteksi tertentu). Endpoint: `PUT/PATCH /api/v1/policies/{key}`,
+  `DELETE /api/v1/policies/{key}`; perubahan tercatat di audit sebagai `policy.update`
+  dan `policy.reset`.
+- Penolakan berbentuk `403 policy_denied` dengan alasan, berlaku untuk deploy, restart,
+  redeploy, dan rollback. Runtime yang tidak bisa dideteksi (`unknown`) tidak diblokir
+  oleh allowlist — menebak hanya akan memblokir deploy yang sah.
+- Kebijakan per organisasi berlaku untuk semua anggotanya; tidak ada tahap persetujuan.
+- Rollback: pasang binary v0.3.0; tabel `policy_overrides` tidak mengganggu. Untuk
+  membuang tabelnya: `razad-daemon -migrate-down 1`.
+
 ## v0.3.0 — 2026-12-12
 
 Tiga halaman yang tadinya kosong kini berisi data nyata: Events, Services, dan Policies.
