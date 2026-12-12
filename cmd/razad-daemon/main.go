@@ -197,6 +197,7 @@ func main() {
 	dbRepo := database.NewRepository(db)
 	dbSvc := database.NewService(dbRepo, procRunner, cfg.DataDir)
 	dbSvc.SetEncrypter(enc)
+	dbSvc.SetAuditor(auditSvc)
 	dbHandler := database.NewHandler(dbSvc)
 
 	// --- Proxy ---
@@ -470,6 +471,8 @@ func main() {
 			dbHandler.Restart(w, r)
 		case hasSuffix(path, "/status") && r.Method == http.MethodGet:
 			dbHandler.Status(w, r)
+		case hasSuffix(path, "/credentials") && r.Method == http.MethodGet:
+			dbHandler.Credentials(w, r)
 		case r.Method == http.MethodGet:
 			dbHandler.Get(w, r)
 		case r.Method == http.MethodDelete:

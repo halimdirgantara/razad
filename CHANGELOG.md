@@ -2,6 +2,27 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.8.0] - 2026-12-12
+
+### Added
+- **Database credentials are reachable from the panel.** `GET /api/v1/databases/{id}/credentials`
+  now has a route (the handler existed but was never registered). The Databases page shows the
+  host, username, password, and connection string behind a **Show password** button; each value has
+  a **Copy** button and the field selects itself on click when the clipboard API is blocked.
+- Credentials created in the session are revealed once automatically; later reveals come from the
+  audited endpoint.
+- Every explicit reveal is recorded as `database.reveal_credentials` with the engine and instance
+  name. Provisioning is not audited as a reveal.
+
+### Changed
+- The credentials response is sent with `Cache-Control: no-store` and `Pragma: no-cache`, so
+  passwords do not sit in a browser or proxy cache.
+- The instance list still omits passwords and connection strings; only the reveal endpoint returns
+  them.
+- Fixed the provision response shape in the panel: `POST /api/v1/databases` answers
+  `{instance, initial_credentials}`, which the page previously treated as the instance itself, so a
+  freshly provisioned database rendered blank fields.
+
 ## [0.7.1] - 2026-12-12
 
 ### Fixed
@@ -187,6 +208,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.8.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.8.0
 [0.7.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.7.1
 [0.7.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.7.0
 [0.6.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.6.0

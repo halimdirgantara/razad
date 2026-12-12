@@ -4,6 +4,17 @@
 	import { api } from '$lib/api/client';
 	import { onMount } from 'svelte';
 
+	type Credentials = {
+		instance_id: string;
+		username: string;
+		password: string;
+		database: string;
+		host: string;
+		port: number;
+		connection_string: string;
+		engine: string;
+	};
+
 	type DatabaseInstance = {
 		id: string;
 		owner_user_id: string;
@@ -32,6 +43,61 @@
 	let engine = $state('postgresql');
 	let version = $state('');
 
+	// Kredensial tidak ikut di daftar; hanya diambil saat diminta eksplisit.
+	let revealed = $state<Record<string, Credentials>>({});
+	let revealBusyId = $state('');
+	let revealError = $state('');
+
+	async function toggleCredentials(db: DatabaseInstance) {
+		revealError = '';
+		if (revealed[db.id]) {
+			const next = { ...revealed };
+			delete next[db.id];
+			revealed = next;
+			return;
+		}
+		revealBusyId = db.id;
+		const res = await api.get<Credentials>(`/databases/${db.id}/credentials`);
+		revealBusyId = '';
+		if (res.error || !res.data) {
+			revealError = res.error?.message ?? 'Could not load credentials';
+			return;
+		}
+		revealed = { ...revealed, [db.id]: res.data };
+	}
+
+	async function salin(nilai: string, label: string) {
+		// Fallback ke execCommand: Clipboard API butuh secure context + izin,
+		// dan panel ini sering dibuka lewat http:// di LAN.
+		try {
+			if (navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(nilai);
+			} else {
+				throw new Error('clipboard api unavailable');
+			}
+			success = `${label} copied to clipboard.`;
+			return;
+		} catch {
+			/* lanjut ke fallback */
+		}
+		const area = document.createElement('textarea');
+		area.value = nilai;
+		area.setAttribute('readonly', '');
+		area.style.position = 'fixed';
+		area.style.opacity = '0';
+		document.body.appendChild(area);
+		area.select();
+		try {
+			const ok = document.execCommand('copy');
+			success = ok ? `${label} copied to clipboard.` : '';
+			if (!ok) revealError = 'Could not copy automatically — select the value and copy it manually.';
+		} catch {
+			revealError = 'Could not copy automatically — select the value and copy it manually.';
+		} finally {
+			document.body.removeChild(area);
+		}
+	}
+
 	async function loadDatabases() {
 		loading = true;
 		try {
@@ -54,7 +120,7 @@
 		error = '';
 		success = '';
 		try {
-			const res = await api.post<DatabaseInstance>('/databases', {
+			const res = await api.post<{ instance: DatabaseInstance; initial_credentials: Credentials | null }>('/databases', {
 				name,
 				engine,
 				version: version || undefined
@@ -63,11 +129,14 @@
 				error = res.error?.message ?? 'Failed to create database';
 				return;
 			}
-			const created = res.data;
+			const created = res.data.instance;
 			databases = [created, ...databases];
+			if (res.data.initial_credentials) {
+				revealed = { ...revealed, [created.id]: res.data.initial_credentials };
+			}
 			name = '';
 			version = '';
-			success = `${created.name} provisioned successfully.`;
+			success = `${created.name} provisioned successfully. Copy the credentials now; later reveals are audited.`;
 		} catch {
 			error = 'Cannot reach daemon';
 		} finally {
@@ -163,11 +232,56 @@
 							<span class="badge">{db.database_name}</span>
 						</div>
 						<div class="info-grid">
-							<div><span class="label">Host</span><code>{db.host}:{db.port}</code></div>
-							<div><span class="label">Username</span><code>{db.username}</code></div>
-							<div><span class="label">Password</span><code>{db.password}</code></div>
-							<div><span class="label">Connection</span><code>{db.connection_string}</code></div>
+							<div>
+								<span class="label">Host</span>
+								<div class="secret-row">
+									<input class="secret" readonly value={`${db.host}:${db.port}`} onclick={(e) => e.currentTarget.select()} />
+									<button class="copy" type="button" onclick={() => salin(`${db.host}:${db.port}`, 'Host')}>Copy</button>
+								</div>
+							</div>
+							<div>
+								<span class="label">Username</span>
+								<div class="secret-row">
+									<input class="secret" readonly value={db.username} onclick={(e) => e.currentTarget.select()} />
+									<button class="copy" type="button" onclick={() => salin(db.username, 'Username')}>Copy</button>
+								</div>
+							</div>
+							{#if revealed[db.id]}
+								<div>
+									<span class="label">Password</span>
+									<div class="secret-row">
+										<input class="secret" readonly value={revealed[db.id].password} onclick={(e) => e.currentTarget.select()} />
+										<button class="copy" type="button" onclick={() => salin(revealed[db.id].password, 'Password')}>Copy</button>
+									</div>
+								</div>
+								<div>
+									<span class="label">Connection</span>
+									<div class="secret-row">
+										<input class="secret" readonly value={revealed[db.id].connection_string} onclick={(e) => e.currentTarget.select()} />
+										<button class="copy" type="button" onclick={() => salin(revealed[db.id].connection_string, 'Connection string')}>Copy</button>
+									</div>
+								</div>
+							{:else}
+								<div class="span-2">
+									<span class="label">Credentials</span>
+									<div class="secret-row">
+										<code class="secret">••••••••</code>
+										<Button variant="secondary" size="sm" disabled={revealBusyId === db.id} onclick={() => toggleCredentials(db)}>
+											{revealBusyId === db.id ? 'Loading…' : 'Show password'}
+										</Button>
+									</div>
+									<span class="hint">Each reveal is written to the audit log.</span>
+								</div>
+							{/if}
 						</div>
+						{#if revealed[db.id]}
+							<div class="db-actions">
+								<Button variant="ghost" size="sm" onclick={() => toggleCredentials(db)}>Hide credentials</Button>
+							</div>
+						{/if}
+						{#if revealError}
+							<p class="reveal-error">{revealError}</p>
+						{/if}
 						<div class="db-actions">
 							<Button variant="secondary" onclick={() => mutateDatabase(db.id, 'status')} disabled={actionBusyId === db.id}>
 								Refresh status
@@ -256,7 +370,35 @@
 		white-space: break-spaces;
 		word-break: break-word;
 	}
+	.secret-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+	.secret {
+		flex: 1;
+		min-width: 12ch;
+		padding: 0.5rem 0.625rem;
+		border-radius: var(--radius-sm);
+		background: var(--bg-alt);
+		border: 1px solid var(--border);
+		color: var(--text);
+		font-family: var(--font-mono);
+		font-size: var(--font-size-sm);
+	}
+	input.secret { cursor: text; }
+	.copy {
+		padding: 0.35rem 0.6rem;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--border);
+		background: var(--surface);
+		color: var(--text-secondary);
+		font-size: var(--font-size-xs);
+		cursor: pointer;
+	}
+	.copy:hover { color: var(--text); border-color: var(--text-muted); }
+	.span-2 { grid-column: span 2; }
+	.hint { font-size: var(--font-size-xs); color: var(--text-muted); }
+	.reveal-error { color: var(--danger); font-size: var(--font-size-sm); margin-top: var(--space-2); }
+
 	@media (max-width: 900px) {
 		.form, .info-grid { grid-template-columns: 1fr; }
+		.span-2 { grid-column: auto; }
 	}
 </style>

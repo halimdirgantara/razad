@@ -26,17 +26,30 @@ var (
 var safeNamePattern = regexp.MustCompile(`[^a-z0-9]+`)
 
 // Service manages database instance provisioning records and runtime lifecycles.
+// Auditor records credential reveals. It is an interface so this package does
+// not import audit (audit imports auth, and tests of both import this package,
+// which would form an import cycle).
+type Auditor interface {
+	Record(ctx context.Context, actorUserID, action, entityType, entityID string, metadata map[string]any) error
+}
+
 type Service struct {
 	repo    *Repository
 	runner  process.Runner
 	dataDir string
 	enc     *crypto.Encrypter
+	audit   Auditor
 }
 
 // NewService creates a database service.
 func NewService(repo *Repository, runner process.Runner, dataDir string) *Service {
 	return &Service{repo: repo, runner: runner, dataDir: dataDir}
 }
+
+// SetAuditor attaches an audit recorder so credential reveals are logged. The
+// reveal is the only path that returns a password in clear text, so it needs a
+// trail independent of the HTTP access log.
+func (s *Service) SetAuditor(auditor Auditor) { s.audit = auditor }
 
 // SetEncrypter installs the Encrypter used to protect database credentials at
 // rest. Without an encrypter, passwords and connection strings are persisted
@@ -321,13 +334,7 @@ type Credentials struct {
 	Engine           string `json:"engine"`
 }
 
-// RevealCredential returns the decrypted credentials for an instance. The
-// caller must already have authorization (the user owns the instance).
-func (s *Service) RevealCredential(userID, id string) (*Credentials, error) {
-	inst, err := s.Get(userID, id)
-	if err != nil {
-		return nil, err
-	}
+func credentialsFrom(inst *Instance) *Credentials {
 	return &Credentials{
 		InstanceID:       inst.ID,
 		Username:         inst.Username,
@@ -337,26 +344,54 @@ func (s *Service) RevealCredential(userID, id string) (*Credentials, error) {
 		Port:             inst.Port,
 		ConnectionString: inst.ConnectionString,
 		Engine:           inst.Engine,
-	}, nil
+	}
+}
+
+// InitialCredentials returns the credentials once, right after provisioning.
+// It is not audited as a reveal: the caller just created the instance and the
+// password has never been shown before.
+func (s *Service) InitialCredentials(userID, id string) (*Credentials, error) {
+	inst, err := s.Get(userID, id)
+	if err != nil {
+		return nil, err
+	}
+	return credentialsFrom(inst), nil
+}
+
+// RevealCredential returns the decrypted credentials for an instance and
+// records the reveal. The caller must already have authorization (the user
+// owns the instance).
+func (s *Service) RevealCredential(userID, id string) (*Credentials, error) {
+	inst, err := s.Get(userID, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.audit != nil {
+		_ = s.audit.Record(context.Background(), userID, "database.reveal_credentials", "database", inst.ID, map[string]any{
+			"engine": inst.Engine,
+			"name":   inst.Name,
+		})
+	}
+	return credentialsFrom(inst), nil
 }
 
 // SafeInstance is a JSON-safe representation that always masks secrets. Use
 // this when returning instance lists/details through HTTP.
 type SafeInstance struct {
-	ID                string `json:"id"`
-	OwnerUserID       string `json:"owner_user_id"`
-	Name              string `json:"name"`
-	Engine            string `json:"engine"`
-	Version           string `json:"version"`
-	Host              string `json:"host"`
-	Port              int    `json:"port"`
-	Username          string `json:"username"`
-	DatabaseName      string `json:"database_name"`
-	Status            string `json:"status"`
-	HasPassword       bool   `json:"has_password"`
-	HasConnection     bool   `json:"has_connection_string"`
-	CreatedAt         string `json:"created_at"`
-	UpdatedAt         string `json:"updated_at"`
+	ID            string `json:"id"`
+	OwnerUserID   string `json:"owner_user_id"`
+	Name          string `json:"name"`
+	Engine        string `json:"engine"`
+	Version       string `json:"version"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Username      string `json:"username"`
+	DatabaseName  string `json:"database_name"`
+	Status        string `json:"status"`
+	HasPassword   bool   `json:"has_password"`
+	HasConnection bool   `json:"has_connection_string"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 // SafeMaterialize converts an Instance into a SafeInstance, dropping the

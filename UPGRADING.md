@@ -4,6 +4,25 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.8.0 — 2026-12-12
+
+Tidak ada migrasi dan tidak ada variabel lingkungan baru.
+
+### Yang berubah
+
+- Password dan connection string database bisa dilihat dari panel lewat tombol **Show password**
+  pada kartu instance. Endpoint: `GET /api/v1/databases/{id}/credentials`.
+- Setiap pembukaan kredensial dicatat di audit sebagai `database.reveal_credentials`; pembuatan
+  database tidak dihitung sebagai reveal.
+- Respons kredensial memakai `Cache-Control: no-store`, dan daftar database tetap tidak memuat
+  password.
+- Respons `POST /api/v1/databases` berbentuk `{instance, initial_credentials}`; panel kini membaca
+  bentuk itu dengan benar, sehingga database yang baru dibuat tidak lagi tampil kosong.
+
+### Rollback
+
+Pasang binary v0.7.1 seperti biasa. Tidak ada perubahan skema.
+
 ## v0.7.1 — 2026-12-12
 
 Rilis perbaikan: v0.7.0 tidak mendaftarkan route `PATCH /api/v1/apps/{id}`, jadi form Edit di panel

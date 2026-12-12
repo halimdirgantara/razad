@@ -149,11 +149,14 @@ func (h *Handler) Credentials(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusNotFound, "not_found", "database not found")
 		return
 	}
+	// Passwords must never sit in a browser or proxy cache.
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	api.WriteJSON(w, http.StatusOK, creds)
 }
 
 func (h *Handler) credentialsOrNil(userID, id string) *Credentials {
-	creds, err := h.svc.RevealCredential(userID, id)
+	creds, err := h.svc.InitialCredentials(userID, id)
 	if err != nil {
 		return nil
 	}
