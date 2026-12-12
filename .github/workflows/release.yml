@@ -171,7 +171,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            exit 0
+          fi
+          NOTES=".github/release-notes/${RELEASE_TAG}.md"
+          if [ -f "$NOTES" ]; then
+            gh release create "$RELEASE_TAG" \
+              --title "Razad $RELEASE_TAG" \
+              --notes-file "$NOTES" \
+              --verify-tag
+          else
             gh release create "$RELEASE_TAG" \
               --title "Razad $RELEASE_TAG" \
               --generate-notes \

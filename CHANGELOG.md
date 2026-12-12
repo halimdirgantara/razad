@@ -26,6 +26,9 @@ All notable changes to Razad will be documented in this file.
 - Release binaries now include an **arm64** build, so a Raspberry Pi or ARM VPS no longer needs a
   source build.
 
+> Tag `v0.5.1` was cut while the workflow was still being fixed and was never published;
+> everything above ships in `v0.5.2`.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added
