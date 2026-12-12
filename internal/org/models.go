@@ -20,3 +20,11 @@ type Member struct {
 	Role           string    `json:"role" db:"role"`
 	CreatedAt      time.Time `json:"created_at" db:"created_at"`
 }
+
+// MemberDetail is a membership joined with the user it belongs to, which is
+// what the panel needs to render a member list.
+type MemberDetail struct {
+	Member
+	Name  string `json:"name" db:"name"`
+	Email string `json:"email" db:"email"`
+}

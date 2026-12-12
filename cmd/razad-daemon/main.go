@@ -377,6 +377,8 @@ func main() {
 		}
 	}))
 
+	protected.HandleFunc("/api/v1/orgs/", orgHandler.Members)
+
 	// --- Project Routes (full CRUD on /api/v1/projects) ---
 	protected.HandleFunc("/api/v1/projects", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {

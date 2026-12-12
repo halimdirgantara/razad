@@ -11,11 +11,24 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("org: not found")
-	ErrSlugTaken     = errors.New("org: slug already taken")
-	ErrAlreadyMember = errors.New("org: user is already a member")
-	ErrInvalidSlug   = errors.New("org: slug must be 3-50 characters, lowercase alphanumeric with hyphens")
+	ErrNotFound       = errors.New("org: not found")
+	ErrSlugTaken      = errors.New("org: slug already taken")
+	ErrAlreadyMember  = errors.New("org: user is already a member")
+	ErrInvalidSlug    = errors.New("org: slug must be 3-50 characters, lowercase alphanumeric with hyphens")
+	ErrForbidden      = errors.New("org: only an admin can manage members")
+	ErrInvalidRole    = errors.New("org: role must be admin or member")
+	ErrUserNotFound   = errors.New("org: no account with that email")
+	ErrOwnerProtected = errors.New("org: the organization owner cannot be removed or demoted")
+	ErrLastAdmin      = errors.New("org: at least one admin must remain")
 )
+
+// Peran valid untuk anggota organisasi.
+const (
+	RoleAdmin  = "admin"
+	RoleMember = "member"
+)
+
+func validRole(role string) bool { return role == RoleAdmin || role == RoleMember }
 
 var slugRegex = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{1,48})[a-z0-9]$`)
 
@@ -92,6 +105,12 @@ func (s *Service) List(userID string) ([]Organization, error) {
 	return s.repo.List(userID)
 }
 
+// ListMemberships returns the user's organizations with their role and owner,
+// which the organization switcher needs.
+func (s *Service) ListMemberships(userID string) ([]Membership, error) {
+	return s.repo.ListMemberships(userID)
+}
+
 // AddMember adds a user to an organization.
 func (s *Service) AddMember(orgID, actorID, targetUserID, role string) error {
 	// Verify actor is admin
@@ -111,4 +130,148 @@ func (s *Service) AddMember(orgID, actorID, targetUserID, role string) error {
 		s.record(actorID, "org.member.add", "organization", orgID, map[string]any{"target_user_id": targetUserID, "role": role})
 	}
 	return err
+}
+
+// requireMember returns the organization and the actor's membership, refusing
+// callers outside the organization with ErrNotFound so membership is not
+// disclosed.
+func (s *Service) requireMember(orgID, actorID string) (*Organization, *Member, error) {
+	org, err := s.repo.FindByID(orgID)
+	if err != nil {
+		return nil, nil, ErrNotFound
+	}
+	member, err := s.repo.FindMember(orgID, actorID)
+	if err != nil {
+		return nil, nil, ErrNotFound
+	}
+	return org, member, nil
+}
+
+// requireAdmin is requireMember plus the admin role.
+func (s *Service) requireAdmin(orgID, actorID string) (*Organization, error) {
+	org, member, err := s.requireMember(orgID, actorID)
+	if err != nil {
+		return nil, err
+	}
+	if member.Role != RoleAdmin {
+		return nil, ErrForbidden
+	}
+	return org, nil
+}
+
+// Members lists the members of an organization. Any member may read the list.
+func (s *Service) Members(orgID, actorID string) ([]MemberDetail, error) {
+	if _, _, err := s.requireMember(orgID, actorID); err != nil {
+		return nil, err
+	}
+	return s.repo.ListMembers(orgID)
+}
+
+// AddMemberByEmail adds an existing account to the organization. There is no
+// invitation email: the person must already have a Razad account, which keeps
+// this usable on a self-hosted daemon with no SMTP configured.
+func (s *Service) AddMemberByEmail(orgID, actorID, email, role string) (*MemberDetail, error) {
+	if _, err := s.requireAdmin(orgID, actorID); err != nil {
+		return nil, err
+	}
+	email = strings.TrimSpace(strings.ToLower(email))
+	if email == "" || !strings.Contains(email, "@") {
+		return nil, ErrUserNotFound
+	}
+	if role == "" {
+		role = RoleMember
+	}
+	if !validRole(role) {
+		return nil, ErrInvalidRole
+	}
+	userID, name, err := s.repo.FindUserByEmail(email)
+	if err != nil {
+		return nil, err
+	}
+	member, err := s.repo.AddMember(orgID, userID, role)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return nil, ErrAlreadyMember
+		}
+		return nil, err
+	}
+	s.record(actorID, "org.member.add", "organization", orgID, map[string]any{
+		"target_user_id": userID,
+		"email":          email,
+		"role":           role,
+	})
+	return &MemberDetail{Member: *member, Name: name, Email: email}, nil
+}
+
+// UpdateMemberRole changes a member's role. The organization owner always
+// stays an admin, and the last admin cannot be demoted.
+func (s *Service) UpdateMemberRole(orgID, actorID, userID, role string) error {
+	org, err := s.requireAdmin(orgID, actorID)
+	if err != nil {
+		return err
+	}
+	if !validRole(role) {
+		return ErrInvalidRole
+	}
+	if userID == org.OwnerUserID && role != RoleAdmin {
+		return ErrOwnerProtected
+	}
+	current, err := s.repo.FindMember(orgID, userID)
+	if err != nil {
+		return ErrNotFound
+	}
+	if current.Role == role {
+		return nil
+	}
+	if current.Role == RoleAdmin {
+		admins, err := s.repo.CountAdmins(orgID)
+		if err != nil {
+			return err
+		}
+		if admins <= 1 {
+			return ErrLastAdmin
+		}
+	}
+	if err := s.repo.UpdateMemberRole(orgID, userID, role); err != nil {
+		return err
+	}
+	s.record(actorID, "org.member.role", "organization", orgID, map[string]any{
+		"target_user_id": userID,
+		"from":           current.Role,
+		"to":             role,
+	})
+	return nil
+}
+
+// RemoveMemberByID removes a member. The owner cannot be removed and the last
+// admin cannot leave.
+func (s *Service) RemoveMemberByID(orgID, actorID, userID string) error {
+	org, err := s.requireAdmin(orgID, actorID)
+	if err != nil {
+		return err
+	}
+	if userID == org.OwnerUserID {
+		return ErrOwnerProtected
+	}
+	current, err := s.repo.FindMember(orgID, userID)
+	if err != nil {
+		return ErrNotFound
+	}
+	if current.Role == RoleAdmin {
+		admins, err := s.repo.CountAdmins(orgID)
+		if err != nil {
+			return err
+		}
+		if admins <= 1 {
+			return ErrLastAdmin
+		}
+	}
+	if err := s.repo.RemoveMember(orgID, userID); err != nil {
+		return err
+	}
+	s.record(actorID, "org.member.remove", "organization", orgID, map[string]any{
+		"target_user_id": userID,
+		"role":           current.Role,
+	})
+	return nil
 }

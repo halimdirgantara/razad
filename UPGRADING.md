@@ -4,6 +4,26 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.9.0 — 2026-12-12
+
+Tidak ada migrasi dan tidak ada variabel lingkungan baru.
+
+### Yang berubah
+
+- Halaman **Organization** (`/organization`) untuk melihat anggota, menambah akun yang sudah ada
+  lewat email, mengubah role (admin/member), dan mengeluarkan anggota. Pemilik organisasi tidak
+  bisa dikeluarkan atau diturunkan.
+- Endpoint baru: `GET|POST /api/v1/orgs/{id}/members`, `PATCH|DELETE /api/v1/orgs/{id}/members/{userID}`.
+  Hanya admin yang boleh mengubah; anggota lain hanya bisa membaca; bukan anggota mendapat `404`.
+- `GET /api/v1/orgs` kini menyertakan `role` dan `owner_user_id` (tambahan, tidak memutus klien lama).
+- Registrasi menyimpan `name` yang dikirim. Sebelumnya nama selalu ditimpa dengan email, jadi akun
+  yang dibuat dari panel bernama sama dengan emailnya.
+- Perubahan anggota dicatat sebagai `org.member.add`, `org.member.role`, `org.member.remove`.
+
+### Rollback
+
+Pasang binary v0.8.0 seperti biasa. Tidak ada perubahan skema.
+
 ## v0.8.0 — 2026-12-12
 
 Tidak ada migrasi dan tidak ada variabel lingkungan baru.

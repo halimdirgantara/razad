@@ -93,17 +93,18 @@ func (r *Repository) List(userID string) ([]Organization, error) {
 
 // Membership is an organization together with the caller's role in it.
 type Membership struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Slug string `json:"slug"`
-	Role string `json:"role"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	Role        string `json:"role"`
+	OwnerUserID string `json:"owner_user_id"`
 }
 
 // ListMemberships returns the organizations of a user with their role, which
 // List does not carry.
 func (r *Repository) ListMemberships(userID string) ([]Membership, error) {
 	rows, err := r.db.Query(
-		`SELECT o.id, o.name, o.slug, om.role
+		`SELECT o.id, o.name, o.slug, om.role, o.owner_user_id
 		 FROM organizations o
 		 JOIN organization_members om ON om.organization_id = o.id
 		 WHERE om.user_id = ?
@@ -116,7 +117,7 @@ func (r *Repository) ListMemberships(userID string) ([]Membership, error) {
 	hasil := make([]Membership, 0, 2)
 	for rows.Next() {
 		var m Membership
-		if err := rows.Scan(&m.ID, &m.Name, &m.Slug, &m.Role); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Slug, &m.Role, &m.OwnerUserID); err != nil {
 			return nil, fmt.Errorf("org: scan membership: %w", err)
 		}
 		hasil = append(hasil, m)
@@ -166,4 +167,87 @@ func (r *Repository) IsMember(orgID, userID string) (bool, error) {
 	).Scan(&count)
 
 	return count > 0, err
+}
+
+// ListMembers returns every member of an organization with their identity.
+func (r *Repository) ListMembers(orgID string) ([]MemberDetail, error) {
+	rows, err := r.db.Query(
+		`SELECT m.id, m.organization_id, m.user_id, m.role, m.created_at, u.name, u.email
+		 FROM organization_members m
+		 JOIN users u ON u.id = m.user_id
+		 WHERE m.organization_id = ?
+		 ORDER BY m.created_at ASC, m.rowid ASC`,
+		orgID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("org: list members: %w", err)
+	}
+	defer rows.Close()
+
+	out := []MemberDetail{}
+	for rows.Next() {
+		var m MemberDetail
+		if err := rows.Scan(&m.ID, &m.OrganizationID, &m.UserID, &m.Role, &m.CreatedAt, &m.Name, &m.Email); err != nil {
+			return nil, fmt.Errorf("org: scan member: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// FindMember returns a single membership, or ErrNotFound.
+func (r *Repository) FindMember(orgID, userID string) (*Member, error) {
+	m := &Member{}
+	err := r.db.QueryRow(
+		`SELECT id, organization_id, user_id, role, created_at
+		 FROM organization_members WHERE organization_id = ? AND user_id = ?`,
+		orgID, userID,
+	).Scan(&m.ID, &m.OrganizationID, &m.UserID, &m.Role, &m.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("org: find member: %w", err)
+	}
+	return m, nil
+}
+
+// UpdateMemberRole changes a member's role.
+func (r *Repository) UpdateMemberRole(orgID, userID, role string) error {
+	res, err := r.db.Exec(
+		`UPDATE organization_members SET role = ? WHERE organization_id = ? AND user_id = ?`,
+		role, orgID, userID,
+	)
+	if err != nil {
+		return fmt.Errorf("org: update member role: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// CountAdmins returns how many admins an organization has.
+func (r *Repository) CountAdmins(orgID string) (int, error) {
+	var n int
+	err := r.db.QueryRow(
+		`SELECT COUNT(*) FROM organization_members WHERE organization_id = ? AND role = 'admin'`,
+		orgID,
+	).Scan(&n)
+	return n, err
+}
+
+// FindUserByEmail resolves an existing account, which is how a member is added
+// without an invitation flow.
+func (r *Repository) FindUserByEmail(email string) (id, name string, err error) {
+	err = r.db.QueryRow(
+		`SELECT id, name FROM users WHERE lower(email) = lower(?)`, email,
+	).Scan(&id, &name)
+	if err == sql.ErrNoRows {
+		return "", "", ErrUserNotFound
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("org: find user: %w", err)
+	}
+	return id, name, nil
 }

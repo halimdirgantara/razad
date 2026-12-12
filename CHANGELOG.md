@@ -2,6 +2,29 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.9.0] - 2026-12-12
+
+### Added
+- **Organization members page** (`/organization`, sidebar → System). Lists every member with name,
+  email, role, and join date; admins can add an existing account by email, promote or demote, and
+  remove members. The owner is marked and cannot be removed or demoted.
+- Endpoints: `GET|POST /api/v1/orgs/{id}/members`, `PATCH|DELETE /api/v1/orgs/{id}/members/{userID}`.
+- Membership changes are audited as `org.member.add`, `org.member.role`, and `org.member.remove`.
+
+### Changed
+- `GET /api/v1/orgs` now returns the caller's `role` and the organization's `owner_user_id`, which
+  the member page needs to decide who may manage. Both fields are additive.
+- Any member can read the member list; only admins can change it. Outsiders get `404 not_found`
+  rather than a hint that the organization exists.
+- Adding an account that is already a member answers `409 already_exists`; an unknown email answers
+  `404 user_not_found`; an invalid role answers `400 validation_error`.
+- Registration now stores the posted `name`. It used to be overwritten with the email address, so
+  every account created through the panel was named after its email.
+
+### Fixed
+- The add-member response carried an empty id and a zero timestamp because it was rebuilt instead of
+  returning the stored row.
+
 ## [0.8.0] - 2026-12-12
 
 ### Added
@@ -208,6 +231,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.9.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.9.0
 [0.8.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.8.0
 [0.7.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.7.1
 [0.7.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.7.0

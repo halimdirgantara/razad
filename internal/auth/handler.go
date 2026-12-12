@@ -125,13 +125,21 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req LoginRequest
+	var req struct {
+		Name     string `json:"name"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
+	nama := strings.TrimSpace(req.Name)
+	if nama == "" {
+		nama = req.Email
+	}
 
-	user, err := h.svc.Register(req.Email, req.Email, req.Password)
+	user, err := h.svc.Register(nama, req.Email, req.Password)
 	if err != nil {
 		code := "registration_failed"
 		msg := err.Error()

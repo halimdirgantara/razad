@@ -35,6 +35,7 @@
 		{ href: '/notifications', label: 'Notifications', icon: '✦' },
 		{ href: '/ai', label: 'Assistant', icon: '◆' },
 		{ href: '/policies', label: 'Policies', icon: '⊡' },
+		{ href: '/organization', label: 'Organization', icon: '☰' },
 		{ href: '/settings', label: 'Settings', icon: '⚙' },
 	];
 
@@ -48,7 +49,7 @@
 		},
 		{ name: 'Observability', hrefs: ['/logs', '/events', '/audit'] },
 		{ name: 'Automation', hrefs: ['/jobs', '/notifications', '/ai', '/policies'] },
-		{ name: 'System', hrefs: ['/settings'] }
+		{ name: 'System', hrefs: ['/organization', '/settings'] }
 	];
 
 	const sections = kelompok.map((k) => ({
