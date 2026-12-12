@@ -2,6 +2,13 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.7.1] - 2026-12-12
+
+### Fixed
+- The `PATCH /api/v1/apps/{id}` route was not committed with the v0.7.0 tag, so the released v0.7.0
+  binary answered `405 method_not_allowed` to the edit form even though the endpoint existed.
+  v0.7.1 registers the route; editing works in the packaged binary, not just in a local build.
+
 ## [0.7.0] - 2026-12-12
 
 ### Added
@@ -180,6 +187,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.7.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.7.1
 [0.7.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.7.0
 [0.6.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.6.0
 [0.5.2]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.2

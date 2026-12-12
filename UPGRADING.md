@@ -4,6 +4,11 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.7.1 — 2026-12-12
+
+Rilis perbaikan: v0.7.0 tidak mendaftarkan route `PATCH /api/v1/apps/{id}`, jadi form Edit di panel
+menjawab `405`. Tidak ada perubahan skema maupun variabel lingkungan; cukup ganti binary.
+
 ## v0.7.0 — 2026-12-12
 
 Tidak ada migrasi dan tidak ada variabel lingkungan baru.

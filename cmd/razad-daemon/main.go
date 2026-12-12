@@ -425,6 +425,8 @@ func main() {
 			appHandler.Env(w, r)
 		case r.Method == http.MethodGet:
 			appHandler.Get(w, r)
+		case r.Method == http.MethodPatch:
+			appHandler.Update(w, r)
 		case r.Method == http.MethodDelete:
 			appHandler.Delete(w, r)
 		default:
