@@ -4,6 +4,12 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.5.2 — 2026-12-12
+
+Perbaikan kecil pada daftar sesi: dua login dalam detik yang sama bisa tampil dengan
+urutan acak sehingga sesi yang ditandai "this session" salah. Tidak ada migrasi dan
+tidak ada variabel lingkungan baru; cukup pasang binary baru.
+
 ## v0.5.1 — 2026-12-12
 
 Tidak ada perubahan skema dan tidak ada variabel lingkungan baru. Rilis ini menambah

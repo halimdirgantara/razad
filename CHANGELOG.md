@@ -2,6 +2,14 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.5.2] - 2026-12-12
+
+### Fixed
+- The session list ordered rows by `created_at DESC, id DESC`, but `id` is random hex and
+  `created_at` has second resolution, so two logins in the same second could come back in any
+  order and the panel marked the wrong session as "this session". The tiebreaker is now `rowid`,
+  which preserves insertion order. CI caught this as a flaky test.
+
 ## [0.5.1] - 2026-12-12
 
 ### Added
@@ -131,6 +139,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.5.2]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.2
 [0.5.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.1
 [0.5.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.0
 [0.4.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.4.0

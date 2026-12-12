@@ -108,14 +108,17 @@ func (r *Repository) DeleteSession(token string) error {
 	return err
 }
 
-// ListSessions returns the user's sessions, newest first. Expiry is filtered in
+// ListSessions returns the user's sessions, newest first. created_at has
+// second resolution, so rowid is the tiebreaker: two logins in the same second
+// must still come back in insertion order, otherwise the panel marks the wrong
+// row as the current session. Expiry is filtered in
 // Go: SQLite stores the offset the driver wrote, so a SQL comparison against
 // datetime('now') would misjudge sessions created in another timezone.
 func (r *Repository) ListSessions(userID string) ([]Session, error) {
 	rows, err := r.db.Query(
 		`SELECT id, user_id, token, ip, user_agent, expires_at, created_at
 		 FROM sessions WHERE user_id = ?
-		 ORDER BY created_at DESC, id DESC`, userID)
+		 ORDER BY created_at DESC, rowid DESC`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("auth: list sessions: %w", err)
 	}
