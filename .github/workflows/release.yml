@@ -151,6 +151,12 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      # Needed so the checked-in release notes file is available; the assets
+      # themselves come from the build jobs.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -174,7 +180,7 @@ jobs:
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             exit 0
           fi
-          NOTES=".github/release-notes/${RELEASE_TAG}.md"
+          NOTES="${GITHUB_WORKSPACE}/.github/release-notes/${RELEASE_TAG}.md"
           if [ -f "$NOTES" ]; then
             gh release create "$RELEASE_TAG" \
               --title "Razad $RELEASE_TAG" \
