@@ -64,19 +64,11 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            cc: gcc
-            cross_pkg: ''
-            cflags: ''
-            ldflags: ''
+            # The host toolchain builds this one directly.
             binary: razad-daemon
           - arch: arm64
-            cc: aarch64-linux-gnu-gcc
-            cross_pkg: gcc-aarch64-linux-gnu
-            # Ubuntu's cross gcc does not put the target include/lib dirs on
-            # its default search path; spell them out or cgo picks up the
-            # host glibc and fails on bits/wordsize.h.
-            cflags: -I/usr/aarch64-linux-gnu/include
-            ldflags: -L/usr/aarch64-linux-gnu/lib
+            # Built inside an arm64 container: Ubuntu's cross gcc keeps
+            # picking up the host glibc, and sqlite3 needs real CGO headers.
             binary: razad-daemon-linux-arm64
     steps:
       - uses: actions/checkout@v4
@@ -94,11 +86,6 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Install cross toolchain
-        if: matrix.cross_pkg != ''
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ${{ matrix.cross_pkg }}
 
       - name: Install web dependencies
         working-directory: web
@@ -108,24 +95,33 @@ jobs:
         working-directory: web
         run: npm run build
 
-      - name: Build the daemon
-        env:
-          GOOS: linux
-          GOARCH: ${{ matrix.arch }}
-          CGO_ENABLED: '1'
-          CC: ${{ matrix.cc }}
-          CGO_CFLAGS: ${{ matrix.cflags }}
-          CGO_LDFLAGS: ${{ matrix.ldflags }}
+      - name: Build the daemon (amd64)
+        if: matrix.arch == 'amd64'
         run: |
-          go build -trimpath \
+          CGO_ENABLED=1 go build -trimpath \
             -ldflags "-s -w -X main.Version=${RELEASE_TAG}" \
             -o "${{ matrix.binary }}" ./cmd/razad-daemon
-          if [ "${{ matrix.arch }}" = "$(go env GOHOSTARCH)" ]; then
-            ./${{ matrix.binary }} -version
-          else
-            file "${{ matrix.binary }}" | grep -q 'ARM aarch64'
-            echo "cross-built for ${{ matrix.arch }}"
-          fi
+          ./${{ matrix.binary }} -version
+
+      - name: Build the daemon (arm64, native container)
+        if: matrix.arch == 'arm64'
+        env:
+          BIN: ${{ matrix.binary }}
+        run: |
+          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD":/src -w /src \
+            -e RELEASE_TAG -e BIN \
+            golang:1.26-bookworm bash -lc '
+              set -e
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends gcc libc6-dev >/dev/null
+              CGO_ENABLED=1 go build -trimpath \
+                -ldflags "-s -w -X main.Version=${RELEASE_TAG}" \
+                -o "${BIN}" ./cmd/razad-daemon
+            '
+          file "${{ matrix.binary }}" | grep -q 'ARM aarch64'
+          echo "arm64 binary built"
 
       - name: Package
         run: |
