@@ -53,6 +53,11 @@ func setupSSLDB(t *testing.T) *sql.DB {
 	if err := database.Migrate(db); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
+	_, _ = db.Exec(`INSERT OR IGNORE INTO organizations (id, name, slug, owner_user_id) VALUES ('org-ssl-1', 'SSL', 'ssl', 'user-1')`)
+	_, _ = db.Exec(`INSERT OR IGNORE INTO users (id, name, email, password_hash) VALUES ('user-1', 'user-1', 'user-1@example.com', 'hash')`)
+	_, _ = db.Exec(`INSERT OR IGNORE INTO users (id, name, email, password_hash) VALUES ('u', 'u', 'u@example.com', 'hash')`)
+	_, _ = db.Exec(`INSERT OR IGNORE INTO organization_members (id, organization_id, user_id, role) VALUES ('member-ssl-1', 'org-ssl-1', 'user-1', 'admin')`)
+	_, _ = db.Exec(`INSERT OR IGNORE INTO organization_members (id, organization_id, user_id, role) VALUES ('member-ssl-u', 'org-ssl-1', 'u', 'admin')`)
 	return db
 }
 
@@ -69,7 +74,7 @@ func TestIssueStoresCertificate(t *testing.T) {
 	}
 	svc.SetIssuer(issuer)
 
-	cert, err := svc.Issue(context.Background(), "user-1", Request{
+	cert, err := svc.Issue(context.Background(), "user-1", "org-ssl-1", Request{
 		Domain: "example.com",
 		Email:  "admin@example.com",
 	})
@@ -102,13 +107,13 @@ func TestIssueRejectsInvalid(t *testing.T) {
 	svc := NewService(t.TempDir())
 	svc.SetRepository(NewRepository(db))
 
-	if _, err := svc.Issue(context.Background(), "u", Request{Domain: "bad", Email: "x@y"}); err == nil {
+	if _, err := svc.Issue(context.Background(), "u", "org-ssl-1", Request{Domain: "bad", Email: "x@y"}); err == nil {
 		t.Error("expected error for invalid domain")
 	}
-	if _, err := svc.Issue(context.Background(), "u", Request{Domain: "ok.com", Email: "no-at"}); err == nil {
+	if _, err := svc.Issue(context.Background(), "u", "org-ssl-1", Request{Domain: "ok.com", Email: "no-at"}); err == nil {
 		t.Error("expected error for invalid email")
 	}
-	if _, err := svc.Issue(context.Background(), "u", Request{Domain: "ok.com"}); err == nil {
+	if _, err := svc.Issue(context.Background(), "u", "org-ssl-1", Request{Domain: "ok.com"}); err == nil {
 		t.Error("expected error for missing email")
 	}
 }
@@ -119,7 +124,7 @@ func TestIssueFailurePersistsError(t *testing.T) {
 	svc.SetRepository(NewRepository(db))
 	svc.SetIssuer(&fakeIssuer{issueErr: errSimulated})
 
-	_, err := svc.Issue(context.Background(), "u", Request{Domain: "ok.com", Email: "x@y.com"})
+	_, err := svc.Issue(context.Background(), "u", "org-ssl-1", Request{Domain: "ok.com", Email: "x@y.com"})
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -136,12 +141,12 @@ func TestRenewUpdatesCertificate(t *testing.T) {
 	svc.SetIssuer(issuer)
 
 	// Issue first.
-	if _, err := svc.Issue(context.Background(), "u", Request{Domain: "ok.com", Email: "x@y.com"}); err != nil {
+	if _, err := svc.Issue(context.Background(), "u", "org-ssl-1", Request{Domain: "ok.com", Email: "x@y.com"}); err != nil {
 		t.Fatalf("Issue: %v", err)
 	}
 
 	// Now renew.
-	cert, err := svc.Renew(context.Background(), "u", "ok.com")
+	cert, err := svc.Renew(context.Background(), "u", "org-ssl-1", "ok.com")
 	if err != nil {
 		t.Fatalf("Renew: %v", err)
 	}
@@ -168,12 +173,12 @@ func TestListReturnsCertificates(t *testing.T) {
 	})
 
 	for _, d := range []string{"a.com", "b.com", "c.com"} {
-		if _, err := svc.Issue(context.Background(), "u", Request{Domain: d, Email: "x@y.com"}); err != nil {
+		if _, err := svc.Issue(context.Background(), "u", "org-ssl-1", Request{Domain: d, Email: "x@y.com"}); err != nil {
 			t.Fatalf("issue %s: %v", d, err)
 		}
 	}
 
-	certs, err := svc.List()
+	certs, err := svc.List("org-ssl-1")
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}

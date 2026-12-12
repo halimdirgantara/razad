@@ -15,7 +15,7 @@ func TestDeploymentsHandlerReturnsRecentDeployments(t *testing.T) {
 	svc := setupTestService(t)
 	h := NewHandler(svc)
 
-	created, err := svc.Create(testUserID, CreateAppRequest{
+	created, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name:      "detail-test",
 		ProjectID: testProjectID,
 		Runtime:   "node",
@@ -53,7 +53,7 @@ func TestDeploymentsHandlerReturnsRecentDeployments(t *testing.T) {
 func TestUpdateHandlerPatchesApp(t *testing.T) {
 	svc := setupTestService(t)
 	h := NewHandler(svc)
-	created, err := svc.Create(testUserID, CreateAppRequest{Name: "lama", ProjectID: testProjectID, Runtime: "node"})
+	created, err := svc.Create(testUserID, "", CreateAppRequest{Name: "lama", ProjectID: testProjectID, Runtime: "node"})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestUpdateHandlerPatchesApp(t *testing.T) {
 func TestUpdateHandlerValidationAndNotFound(t *testing.T) {
 	svc := setupTestService(t)
 	h := NewHandler(svc)
-	created, _ := svc.Create(testUserID, CreateAppRequest{Name: "app", ProjectID: testProjectID, Runtime: "node"})
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{Name: "app", ProjectID: testProjectID, Runtime: "node"})
 
 	cases := []struct {
 		name   string

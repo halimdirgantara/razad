@@ -11,6 +11,7 @@ import (
 	"github.com/razad/razad/internal/auth"
 	"github.com/razad/razad/internal/domain"
 	"github.com/razad/razad/internal/policies"
+	"github.com/razad/razad/internal/requestctx"
 )
 
 // Handler exposes app-related HTTP endpoints.
@@ -58,7 +59,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	app, err := h.svc.Create(userID, req)
+	app, err := h.svc.Create(userID, requestctx.OrgID(r.Context()), req)
 	if err != nil {
 		api.WriteError(w, http.StatusForbidden, "create_failed", err.Error())
 		return

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/razad/razad/internal/api"
+	"github.com/razad/razad/internal/auth"
 )
 
 // Handler exposes job endpoints.
@@ -35,6 +36,10 @@ type EnabledRequest struct {
 
 // List handles GET /api/v1/jobs.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsOperator(r) {
+		api.WriteError(w, http.StatusForbidden, "forbidden", "operator only")
+		return
+	}
 	if r.Method != http.MethodGet {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
 		return
@@ -49,6 +54,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 
 // Create handles POST /api/v1/jobs.
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsOperator(r) {
+		api.WriteError(w, http.StatusForbidden, "forbidden", "operator only")
+		return
+	}
 	if r.Method != http.MethodPost {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
 		return
@@ -72,6 +81,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 // Item handles /api/v1/jobs/{id} and its subpaths.
 func (h *Handler) Item(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsOperator(r) {
+		api.WriteError(w, http.StatusForbidden, "forbidden", "operator only")
+		return
+	}
 	id, sisa := potongID(r.URL.Path)
 	if id == "" {
 		api.WriteError(w, http.StatusBadRequest, "invalid_id", "job id is required")

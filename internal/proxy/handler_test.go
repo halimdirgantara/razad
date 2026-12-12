@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/razad/razad/internal/auth"
+	"github.com/razad/razad/internal/requestctx"
 )
 
 func TestHandlerRender(t *testing.T) {
@@ -26,6 +27,8 @@ func TestHandlerRender(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/proxy/render", bytes.NewReader(body))
 	req = req.WithContext(context.WithValue(req.Context(), auth.ContextUserIDKey, "user-1"))
+	req = req.WithContext(requestctx.WithOrgID(req.Context(), "org-1"))
+	req = req.WithContext(requestctx.WithOrgID(req.Context(), "org-1"))
 	rr := httptest.NewRecorder()
 
 	h.Render(rr, req)
@@ -50,6 +53,8 @@ func TestHandlerApplyAndRollback(t *testing.T) {
 	applyBody, _ := json.Marshal(binding)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/proxy/apply", bytes.NewReader(applyBody))
 	req = req.WithContext(context.WithValue(req.Context(), auth.ContextUserIDKey, "user-1"))
+	req = req.WithContext(requestctx.WithOrgID(req.Context(), "org-1"))
+	req = req.WithContext(requestctx.WithOrgID(req.Context(), "org-1"))
 	rr := httptest.NewRecorder()
 	h.Apply(rr, req)
 	if rr.Code != http.StatusOK {
@@ -68,6 +73,7 @@ func TestHandlerApplyAndRollback(t *testing.T) {
 	}
 	rbReq := httptest.NewRequest(http.MethodPost, "/api/v1/proxy/rollback", bytes.NewReader(applyBody))
 	rbReq = rbReq.WithContext(context.WithValue(rbReq.Context(), auth.ContextUserIDKey, "user-1"))
+	rbReq = rbReq.WithContext(requestctx.WithOrgID(rbReq.Context(), "org-1"))
 	rr = httptest.NewRecorder()
 	h.Rollback(rr, rbReq)
 	if rr.Code != http.StatusOK {

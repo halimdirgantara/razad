@@ -4,6 +4,40 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.13.0 — 2026-12-12
+
+Migrasi `0010_security_scope`. Tidak ada variabel lingkungan baru yang wajib;
+`RAZAD_OPERATOR_EMAILS` dan `RAZAD_ADMIN_PASSWORD` opsional.
+
+### Yang berubah dan perlu tindakan
+
+- **Semua sesi lama berakhir.** Tabel `sessions` dibangun ulang untuk menyimpan
+  digest token, bukan token aslinya. Setiap pengguna masuk sekali lagi.
+- **Backup, Jobs, feed log semua aplikasi, dan wildcard audit kini hanya untuk
+  operator.** Akun `admin@razad.local` otomatis operator. Untuk akun lain, isi
+  `RAZAD_OPERATOR_EMAILS=email1,email2` atau jalankan
+  `UPDATE users SET is_operator = 1 WHERE email = '...';`.
+- **Sandi admin awal tidak lagi `razadadmin`.** Setel `RAZAD_ADMIN_PASSWORD`
+  sebelum start pertama, atau baca sandi acak di
+  `<data>/initial-admin-password.txt` (0600) lalu hapus file itu setelah masuk.
+- **Domain dan sertifikat kini terikat organisasi.** Baris sertifikat lama
+  diisi `organization_id` dari domainnya oleh migrasi. Jika ada domain lama
+  tanpa organisasi, perbaiki barisnya sebelum memakai halaman SSL.
+- **Webhook dan base URL AI harus host publik.** Loopback/private ditolak;
+  Ollama di localhost tetap diizinkan. Untuk endpoint internal lain, set
+  `RAZAD_ALLOW_PRIVATE_EGRESS=1` secara sadar.
+- **Aplikasi tidak lagi mewarisi environment daemon** (`RAZAD_*`). Jika start
+  command diam-diam bergantung pada variabel itu, pindahkan ke Environment
+  Variables aplikasi.
+- **Batas 20 instance database per pemilik.** Hapus instance lama bila perlu.
+- **Body JSON dibatasi 1 MiB**; unggahan arsip tetap sampai 100 MiB.
+
+### Rollback
+
+Pasang binary v0.12.0 dan turunkan migrasi (`-migrate-down`). Sesi, flag
+operator, kepemilikan sertifikat, dan kolom audit akan hilang; data lain tidak
+berubah.
+
 ## v0.12.0 — 2026-12-12
 
 Tidak ada migrasi dan tidak ada variabel lingkungan baru.

@@ -62,7 +62,7 @@ func (s *Service) Register(name, email, password string) (*UserInfo, error) {
 		return nil, fmt.Errorf("auth: failed to create user: %w", err)
 	}
 
-	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email}, nil
+	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email, IsOperator: user.IsOperator}, nil
 }
 
 // Login validates credentials and creates a session. client records where the
@@ -87,9 +87,10 @@ func (s *Service) Login(email, password string, client ClientInfo) (*LoginRespon
 		return nil, fmt.Errorf("auth: failed to create session: %w", err)
 	}
 
+	_ = session // the raw token, not its stored digest, is what the client gets
 	return &LoginResponse{
-		Token: session.Token,
-		User:  UserInfo{ID: user.ID, Name: user.Name, Email: user.Email},
+		Token: token,
+		User:  UserInfo{ID: user.ID, Name: user.Name, Email: user.Email, IsOperator: user.IsOperator},
 	}, nil
 }
 
@@ -110,7 +111,48 @@ func (s *Service) ValidateSession(token string) (*UserInfo, error) {
 		return nil, ErrSessionNotFound
 	}
 
-	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email}, nil
+	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email, IsOperator: user.IsOperator}, nil
+}
+
+// UserByEmail returns the safe representation for an existing account.
+func (s *Service) UserByEmail(email string) (*UserInfo, error) {
+	user, err := s.repo.FindByEmail(email)
+	if err != nil {
+		return nil, ErrSessionNotFound
+	}
+	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email, IsOperator: user.IsOperator}, nil
+}
+
+// ResetPassword sets a new password without the current one. Only the
+// bootstrap path uses it, to rotate a known default on upgrade, and it signs
+// out every existing session.
+func (s *Service) ResetPassword(userID, next string) error {
+	if len(next) < 8 {
+		return ErrWeakPassword
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("auth: hash password: %w", err)
+	}
+	if err := s.repo.UpdatePassword(userID, string(hash)); err != nil {
+		return err
+	}
+	return s.repo.DeleteAllSessions(userID)
+}
+
+// BootstrapPasswordIsDefault reports whether the account still uses the
+// historical fixed password, so an upgrade can rotate it.
+func (s *Service) BootstrapPasswordIsDefault(email string) bool {
+	user, err := s.repo.FindByEmail(email)
+	if err != nil {
+		return false
+	}
+	return bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte("razadadmin")) == nil
+}
+
+// SetOperator grants or revokes daemon-operator authority.
+func (s *Service) SetOperator(userID string, operator bool) error {
+	return s.repo.SetOperator(userID, operator)
 }
 
 // Logout invalidates a session.
@@ -124,7 +166,7 @@ func (s *Service) UserByID(userID string) (*UserInfo, error) {
 	if err != nil {
 		return nil, ErrSessionNotFound
 	}
-	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email}, nil
+	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email, IsOperator: user.IsOperator}, nil
 }
 
 // UpdateProfile changes the display name. Email is deliberately not editable
@@ -144,7 +186,7 @@ func (s *Service) UpdateProfile(userID, name string) (*UserInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("auth: reload user: %w", err)
 	}
-	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email}, nil
+	return &UserInfo{ID: user.ID, Name: user.Name, Email: user.Email, IsOperator: user.IsOperator}, nil
 }
 
 // ChangePassword verifies the current password, stores the new hash, and signs
@@ -192,7 +234,7 @@ func (s *Service) Sessions(userID, currentToken string) ([]SessionInfo, error) {
 			ExpiresAt: sesi.ExpiresAt,
 			IP:        sesi.IP,
 			UserAgent: sesi.UserAgent,
-			Current:   sesi.Token == currentToken,
+			Current:   sesi.Token == hashToken(currentToken),
 		})
 	}
 	return hasil, nil
@@ -209,7 +251,7 @@ func (s *Service) RevokeSession(userID, sessionID, currentToken string) error {
 		if sesi.ID != sessionID {
 			continue
 		}
-		if sesi.Token == currentToken {
+		if sesi.Token == hashToken(currentToken) {
 			return ErrCurrentSession
 		}
 		dihapus, err := s.repo.DeleteSessionByID(userID, sessionID)

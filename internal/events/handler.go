@@ -13,6 +13,7 @@ import (
 	"github.com/razad/razad/internal/api"
 	"github.com/razad/razad/internal/app"
 	"github.com/razad/razad/internal/audit"
+	"github.com/razad/razad/internal/auth"
 	"github.com/razad/razad/internal/job"
 	"github.com/razad/razad/internal/requestctx"
 )
@@ -133,7 +134,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if h.jobs != nil {
+	if h.jobs != nil && auth.IsOperator(r) {
 		runs, err := h.jobs.RecentRuns(ambil)
 		if err != nil {
 			api.WriteError(w, http.StatusInternalServerError, "internal_error", "cannot read job runs")

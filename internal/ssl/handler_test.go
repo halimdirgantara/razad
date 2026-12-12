@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/razad/razad/internal/auth"
+	"github.com/razad/razad/internal/requestctx"
 )
 
 func TestHandlerIssue(t *testing.T) {
@@ -32,6 +33,7 @@ func TestHandlerIssue(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/ssl/issue", bytes.NewReader(body))
 	req = req.WithContext(context.WithValue(req.Context(), auth.ContextUserIDKey, "user-1"))
+	req = req.WithContext(requestctx.WithOrgID(req.Context(), "org-ssl-1"))
 	rr := httptest.NewRecorder()
 
 	h.Issue(rr, req)
@@ -74,6 +76,7 @@ func TestHandlerRenew(t *testing.T) {
 	})
 	issueReq := httptest.NewRequest(http.MethodPost, "/api/v1/ssl/issue", bytes.NewReader(issueBody))
 	issueReq = issueReq.WithContext(context.WithValue(issueReq.Context(), auth.ContextUserIDKey, "user-1"))
+	issueReq = issueReq.WithContext(requestctx.WithOrgID(issueReq.Context(), "org-ssl-1"))
 	issueRR := httptest.NewRecorder()
 	h.Issue(issueRR, issueReq)
 	if issueRR.Code != http.StatusCreated {
@@ -83,6 +86,7 @@ func TestHandlerRenew(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{"domain": "app.example.com"})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/ssl/renew", bytes.NewReader(body))
 	req = req.WithContext(context.WithValue(req.Context(), auth.ContextUserIDKey, "user-1"))
+	req = req.WithContext(requestctx.WithOrgID(req.Context(), "org-ssl-1"))
 	rr := httptest.NewRecorder()
 
 	h.Renew(rr, req)

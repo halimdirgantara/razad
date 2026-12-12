@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/razad/razad/internal/crypto"
+	"github.com/razad/razad/internal/safeurl"
 )
 
 // Service manages channels and delivers events to them.
@@ -28,7 +29,7 @@ func NewService(repo *Repository, enc *crypto.Encrypter) *Service {
 	return &Service{
 		repo:   repo,
 		enc:    enc,
-		client: &http.Client{Timeout: 8 * time.Second},
+		client: safeurl.NewClient(8 * time.Second),
 		now:    time.Now,
 	}
 }
@@ -46,9 +47,9 @@ func (s *Service) Create(name, kind, rawURL string, events []string) (*Channel, 
 		return nil, fmt.Errorf("notification: unknown kind %q", kind)
 	}
 
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("notification: url must be an absolute http(s) URL")
+	u, err := safeurl.Validate(rawURL)
+	if err != nil {
+		return nil, errors.New("notification: url must be an absolute http(s) URL on a public host")
 	}
 
 	if len(events) == 0 {

@@ -120,6 +120,7 @@ func TestListEventsWildcardReturnsAll(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/audit/events?actor=*", nil)
 	req = req.WithContext(context.WithValue(req.Context(), auth.ContextUserIDKey, "u-1"))
+	req = req.WithContext(context.WithValue(req.Context(), auth.ContextUserKey, &auth.UserInfo{ID: "u-1", IsOperator: true}))
 	rr := httptest.NewRecorder()
 	h.ListEvents(rr, req)
 

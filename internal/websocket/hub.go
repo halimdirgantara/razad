@@ -13,7 +13,20 @@ import (
 	"time"
 
 	gws "github.com/gorilla/websocket"
+
+	"github.com/razad/razad/internal/auth"
+	"github.com/razad/razad/internal/requestctx"
 )
+
+// SessionValidator re-checks a bearer token while a socket is open.
+type SessionValidator interface {
+	ValidateSession(token string) (*auth.UserInfo, error)
+}
+
+// AppAuthorizer reports whether a user may subscribe to an app's stream.
+type AppAuthorizer interface {
+	AppVisibleToUser(userID, appID string) (bool, error)
+}
 
 // asalDiizinkan rejects cross-site WebSocket handshakes. Same-host requests and
 // clients without an Origin header (curl, tests) pass; anything else must be
@@ -64,7 +77,9 @@ type Client struct {
 	hub   *Hub
 	conn  *gws.Conn
 	send  chan []byte
-	appID string // empty = all apps
+	appID string // empty = operator feed
+	user  string
+	token string
 	done  chan struct{}
 }
 
@@ -73,6 +88,14 @@ type Hub struct {
 	mu       sync.RWMutex
 	clients  map[*Client]bool
 	upgrader gws.Upgrader
+	sessions SessionValidator
+	apps     AppAuthorizer
+}
+
+// SetAuthorization wires session revalidation and app subscription checks.
+func (h *Hub) SetAuthorization(s SessionValidator, a AppAuthorizer) {
+	h.sessions = s
+	h.apps = a
 }
 
 // NewHub creates a new WebSocket hub. Requests from another origin are only
@@ -92,6 +115,21 @@ func (h *Hub) HandleConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Debug("websocket: handler entry", "path", r.URL.Path, "writer", fmt.Sprintf("%T", w), "hijacker", hasHijacker)
 
+	appID := r.URL.Query().Get("app")
+	userID := requestctx.UserID(r.Context())
+	token := requestctx.Token(r.Context())
+	if appID == "" && !auth.IsOperator(r) {
+		http.Error(w, "the all-apps stream is operator-only", http.StatusForbidden)
+		return
+	}
+	if appID != "" && h.apps != nil {
+		ok, err := h.apps.AppVisibleToUser(userID, appID)
+		if err != nil || !ok {
+			http.Error(w, "app not found", http.StatusNotFound)
+			return
+		}
+	}
+
 	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		slog.Warn("websocket: upgrade failed", "error", err)
@@ -99,13 +137,13 @@ func (h *Hub) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	appID := r.URL.Query().Get("app")
-
 	client := &Client{
 		hub:   h,
 		conn:  conn,
 		send:  make(chan []byte, 256),
 		appID: appID,
+		user:  userID,
+		token: token,
 		done:  make(chan struct{}),
 	}
 
@@ -217,6 +255,13 @@ func (c *Client) writePump() {
 				return
 			}
 		case <-ticker.C:
+			// A revoked session must not keep receiving a live feed.
+			if c.hub.sessions != nil && c.token != "" {
+				if _, err := c.hub.sessions.ValidateSession(c.token); err != nil {
+					c.conn.WriteMessage(gws.CloseMessage, gws.FormatCloseMessage(gws.ClosePolicyViolation, "session revoked"))
+					return
+				}
+			}
 			c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := c.conn.WriteMessage(gws.PingMessage, nil); err != nil {
 				return

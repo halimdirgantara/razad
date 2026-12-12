@@ -18,7 +18,9 @@
 
 	function connect() {
 		const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-		const url = `${protocol}//${location.host}/ws`;
+		const token = localStorage.getItem('razad_token');
+		if (!token) return;
+		const url = `${protocol}//${location.host}/ws?token=${encodeURIComponent(token)}`;
 
 		ws = new WebSocket(url);
 

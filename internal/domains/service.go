@@ -23,7 +23,16 @@ var hostnameRegex = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.
 type Service struct {
 	repo  *Repository
 	audit *audit.Service
+	apps  AppChecker
 }
+
+// AppChecker reports whether an application belongs to an organization.
+type AppChecker interface {
+	AppInOrg(orgID, appID string) (bool, error)
+}
+
+// SetAppChecker wires app ownership checks for bindings.
+func (s *Service) SetAppChecker(a AppChecker) { s.apps = a }
 
 // NewService creates a domain service.
 func NewService(repo *Repository) *Service {
@@ -72,8 +81,11 @@ func (s *Service) Create(ctx context.Context, userID, orgID, name string, target
 }
 
 // Get retrieves a domain by ID for the given user (must be in the same org).
-func (s *Service) Get(userID, id string) (*Domain, error) {
-	d, err := s.repo.FindByID(id)
+func (s *Service) Get(userID, orgID, id string) (*Domain, error) {
+	if orgID == "" {
+		return nil, ErrNotFound
+	}
+	d, err := s.repo.FindByIDForOrg(orgID, id)
 	if err != nil {
 		return nil, ErrNotFound
 	}
@@ -81,8 +93,8 @@ func (s *Service) Get(userID, id string) (*Domain, error) {
 }
 
 // GetWithBindings returns a domain plus all its bindings.
-func (s *Service) GetWithBindings(userID, id string) (*DomainWithBindings, error) {
-	d, err := s.Get(userID, id)
+func (s *Service) GetWithBindings(userID, orgID, id string) (*DomainWithBindings, error) {
+	d, err := s.Get(userID, orgID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -109,8 +121,8 @@ func (s *Service) List(userID, orgID string) ([]Domain, error) {
 }
 
 // Update modifies mutable fields.
-func (s *Service) Update(ctx context.Context, userID, id string, targetPort *int, tlsEnabled *bool) (*Domain, error) {
-	if _, err := s.Get(userID, id); err != nil {
+func (s *Service) Update(ctx context.Context, userID, orgID, id string, targetPort *int, tlsEnabled *bool) (*Domain, error) {
+	if _, err := s.Get(userID, orgID, id); err != nil {
 		return nil, err
 	}
 	d, err := s.repo.Update(id, targetPort, tlsEnabled)
@@ -124,8 +136,8 @@ func (s *Service) Update(ctx context.Context, userID, id string, targetPort *int
 }
 
 // Delete removes a domain and all its bindings.
-func (s *Service) Delete(ctx context.Context, userID, id string) error {
-	if _, err := s.Get(userID, id); err != nil {
+func (s *Service) Delete(ctx context.Context, userID, orgID, id string) error {
+	if _, err := s.Get(userID, orgID, id); err != nil {
 		return err
 	}
 	if err := s.repo.Delete(id); err != nil {
@@ -136,9 +148,15 @@ func (s *Service) Delete(ctx context.Context, userID, id string) error {
 }
 
 // Bind attaches a domain to an app on a specific port.
-func (s *Service) Bind(ctx context.Context, userID, domainID, appID string, port int, pathPrefix string) (*Binding, error) {
-	if _, err := s.Get(userID, domainID); err != nil {
+func (s *Service) Bind(ctx context.Context, userID, orgID, domainID, appID string, port int, pathPrefix string) (*Binding, error) {
+	if _, err := s.Get(userID, orgID, domainID); err != nil {
 		return nil, err
+	}
+	if s.apps != nil {
+		ok, err := s.apps.AppInOrg(orgID, appID)
+		if err != nil || !ok {
+			return nil, ErrNotFound
+		}
 	}
 	if port <= 0 || port > 65535 {
 		return nil, fmt.Errorf("domain: invalid port")
@@ -157,9 +175,15 @@ func (s *Service) Bind(ctx context.Context, userID, domainID, appID string, port
 }
 
 // Unbind removes a binding.
-func (s *Service) Unbind(ctx context.Context, userID, domainID, appID string) error {
-	if _, err := s.Get(userID, domainID); err != nil {
+func (s *Service) Unbind(ctx context.Context, userID, orgID, domainID, appID string) error {
+	if _, err := s.Get(userID, orgID, domainID); err != nil {
 		return err
+	}
+	if s.apps != nil {
+		ok, err := s.apps.AppInOrg(orgID, appID)
+		if err != nil || !ok {
+			return ErrNotFound
+		}
 	}
 	if err := s.repo.DeleteBinding(domainID, appID); err != nil {
 		return err

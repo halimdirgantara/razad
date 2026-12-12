@@ -122,3 +122,13 @@ func (r *Repository) deleteForUser(ownerUserID, id string) error {
 	}
 	return nil
 }
+
+// CountByOwner returns how many instances a user already owns.
+func (r *Repository) CountByOwner(userID string) (int, error) {
+	var n int
+	err := r.db.QueryRow(`SELECT COUNT(*) FROM database_instances WHERE owner_user_id = ?`, userID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("database: count instances: %w", err)
+	}
+	return n, nil
+}

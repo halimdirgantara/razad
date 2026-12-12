@@ -19,6 +19,7 @@ import (
 var (
 	ErrNotFound       = errors.New("database: not found")
 	ErrInvalidName    = errors.New("database: name is required")
+	ErrQuotaExceeded  = errors.New("database: instance quota reached")
 	ErrInvalidEngine  = errors.New("database: engine must be postgresql, mysql, redis, mongodb, or sqlite")
 	ErrInvalidVersion = errors.New("database: version is invalid")
 )
@@ -444,6 +445,11 @@ func (s *Service) Create(userID string, req CreateRequest) (*Instance, error) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		return nil, ErrInvalidName
+	}
+
+	const maxInstancesPerOwner = 20
+	if n, err := s.repo.CountByOwner(userID); err == nil && n >= maxInstancesPerOwner {
+		return nil, ErrQuotaExceeded
 	}
 
 	engine := normalizeEngine(req.Engine)

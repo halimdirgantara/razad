@@ -77,7 +77,7 @@ func TestCreateAndGet(t *testing.T) {
 		t.Errorf("status: got %s, want pending", d.Status)
 	}
 
-	got, err := svc.Get(testUserID, d.ID)
+	got, err := svc.Get(testUserID, testOrgID, d.ID)
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestUpdate(t *testing.T) {
 
 	tls := true
 	port := 443
-	upd, err := svc.Update(ctx, testUserID, d.ID, &port, &tls)
+	upd, err := svc.Update(ctx, testUserID, testOrgID, d.ID, &port, &tls)
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestBindAndUnbind(t *testing.T) {
 
 	d, _ := svc.Create(ctx, testUserID, testOrgID, "ex.com", 80, false)
 
-	b, err := svc.Bind(ctx, testUserID, d.ID, "app-1", 3000, "/")
+	b, err := svc.Bind(ctx, testUserID, testOrgID, d.ID, "app-1", 3000, "/")
 	if err != nil {
 		t.Fatalf("Bind: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestBindAndUnbind(t *testing.T) {
 		t.Errorf("port: %d", b.Port)
 	}
 
-	dwb, err := svc.GetWithBindings(testUserID, d.ID)
+	dwb, err := svc.GetWithBindings(testUserID, testOrgID, d.ID)
 	if err != nil {
 		t.Fatalf("GetWithBindings: %v", err)
 	}
@@ -165,11 +165,11 @@ func TestBindAndUnbind(t *testing.T) {
 		t.Errorf("bindings: %d", len(dwb.Bindings))
 	}
 
-	if err := svc.Unbind(ctx, testUserID, d.ID, "app-1"); err != nil {
+	if err := svc.Unbind(ctx, testUserID, testOrgID, d.ID, "app-1"); err != nil {
 		t.Fatalf("Unbind: %v", err)
 	}
 
-	dwb, _ = svc.GetWithBindings(testUserID, d.ID)
+	dwb, _ = svc.GetWithBindings(testUserID, testOrgID, d.ID)
 	if len(dwb.Bindings) != 0 {
 		t.Errorf("bindings after unbind: %d", len(dwb.Bindings))
 	}
@@ -181,10 +181,10 @@ func TestBindInvalidPort(t *testing.T) {
 
 	d, _ := svc.Create(ctx, testUserID, testOrgID, "ex.com", 80, false)
 
-	if _, err := svc.Bind(ctx, testUserID, d.ID, "app-1", 0, "/"); err == nil {
+	if _, err := svc.Bind(ctx, testUserID, testOrgID, d.ID, "app-1", 0, "/"); err == nil {
 		t.Error("expected error for invalid port")
 	}
-	if _, err := svc.Bind(ctx, testUserID, d.ID, "app-1", 70000, "/"); err == nil {
+	if _, err := svc.Bind(ctx, testUserID, testOrgID, d.ID, "app-1", 70000, "/"); err == nil {
 		t.Error("expected error for out-of-range port")
 	}
 }
@@ -194,10 +194,10 @@ func TestDelete(t *testing.T) {
 	ctx := context.Background()
 
 	d, _ := svc.Create(ctx, testUserID, testOrgID, "ex.com", 80, false)
-	if err := svc.Delete(ctx, testUserID, d.ID); err != nil {
+	if err := svc.Delete(ctx, testUserID, testOrgID, d.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if _, err := svc.Get(testUserID, d.ID); err != ErrNotFound {
+	if _, err := svc.Get(testUserID, testOrgID, d.ID); err != ErrNotFound {
 		t.Errorf("expected ErrNotFound after delete, got %v", err)
 	}
 }
@@ -210,7 +210,7 @@ func TestMarkActive(t *testing.T) {
 	if err := svc.MarkActive(d.ID); err != nil {
 		t.Fatalf("MarkActive: %v", err)
 	}
-	got, _ := svc.Get(testUserID, d.ID)
+	got, _ := svc.Get(testUserID, testOrgID, d.ID)
 	if got.Status != "active" {
 		t.Errorf("status: %s", got.Status)
 	}

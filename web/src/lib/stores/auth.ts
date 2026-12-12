@@ -4,6 +4,7 @@ export interface User {
 	id: string;
 	name: string;
 	email: string;
+	is_operator?: boolean;
 }
 
 export const currentUser = writable<User | null>(null);

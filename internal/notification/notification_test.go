@@ -15,6 +15,7 @@ import (
 )
 
 func siapkan(t *testing.T) (*Service, *Repository) {
+	t.Setenv("RAZAD_ALLOW_PRIVATE_EGRESS", "1")
 	t.Helper()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "razad.db"))
 	if err != nil {

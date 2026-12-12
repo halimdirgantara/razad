@@ -11,14 +11,19 @@ import (
 
 // Handler exposes auth-related HTTP endpoints.
 type Handler struct {
-	svc     *Service
-	limiter *Limiter
+	svc       *Service
+	limiter   *Limiter
+	ipLimiter *Limiter
 }
 
 // NewHandler creates an auth HTTP handler. Login attempts are throttled per
 // client address and account: five wrong passwords in five minutes.
 func NewHandler(svc *Service) *Handler {
-	return &Handler{svc: svc, limiter: NewLimiter(DefaultMaxAttempts, DefaultWindow)}
+	return &Handler{
+		svc:       svc,
+		limiter:   NewLimiter(DefaultMaxAttempts, DefaultWindow),
+		ipLimiter: NewLimiter(30, DefaultWindow),
+	}
 }
 
 // SetLimiter replaces the throttle, used by tests to keep windows short.
@@ -53,6 +58,21 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	kunci := kunciLimiter(r, req.Email)
+	ip, _, errIP := net.SplitHostPort(r.RemoteAddr)
+	if errIP != nil {
+		ip = r.RemoteAddr
+	}
+	kunciIP := "ip|" + strings.ToLower(ip)
+	if boleh, tunggu := h.ipLimiter.Allow(kunciIP); !boleh {
+		detik := int(tunggu.Seconds())
+		if detik < 1 {
+			detik = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(detik))
+		writeError(w, http.StatusTooManyRequests, "too_many_attempts",
+			fmt.Sprintf("too many failed attempts from this address, try again in %d seconds", detik))
+		return
+	}
 	if boleh, tunggu := h.limiter.Allow(kunci); !boleh {
 		detik := int(tunggu.Seconds())
 		if detik < 1 {
@@ -64,10 +84,6 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip, _, errIP := net.SplitHostPort(r.RemoteAddr)
-	if errIP != nil {
-		ip = r.RemoteAddr
-	}
 	agentStandar := r.UserAgent()
 	if len(agentStandar) > 255 {
 		agentStandar = agentStandar[:255]
@@ -75,6 +91,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.svc.Login(req.Email, req.Password, ClientInfo{IP: ip, UserAgent: agentStandar})
 	if err != nil {
 		h.limiter.Fail(kunci)
+		h.ipLimiter.Fail(kunciIP)
 		writeError(w, http.StatusUnauthorized, "auth_failed", "invalid email or password")
 		return
 	}

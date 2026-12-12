@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/razad/razad/internal/safeurl"
 )
 
 // Transport is the HTTP client used to reach providers. Tests replace it.
@@ -87,7 +89,10 @@ func (c *client) do(ctx context.Context, path string, body any, headers map[stri
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
 
-	httpClient := &http.Client{Transport: Transport, Timeout: 120 * time.Second}
+	httpClient := safeurl.NewClient(120 * time.Second)
+	if Transport != http.DefaultTransport {
+		httpClient.Transport = Transport
+	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("ai: request failed: %w", err)

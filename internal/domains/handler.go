@@ -102,7 +102,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing domain id")
 		return
 	}
-	dwb, err := h.svc.GetWithBindings(h.userID(r), id)
+	dwb, err := h.svc.GetWithBindings(h.userID(r), orgIDForUser(r), id)
 	if err != nil {
 		api.WriteError(w, http.StatusNotFound, "not_found", "domain not found")
 		return
@@ -126,7 +126,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
-	d, err := h.svc.Update(r.Context(), h.userID(r), id, req.TargetPort, req.TLSEnabled)
+	d, err := h.svc.Update(r.Context(), h.userID(r), orgIDForUser(r), id, req.TargetPort, req.TLSEnabled)
 	if err != nil {
 		api.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return
@@ -145,7 +145,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing domain id")
 		return
 	}
-	if err := h.svc.Delete(r.Context(), h.userID(r), id); err != nil {
+	if err := h.svc.Delete(r.Context(), h.userID(r), orgIDForUser(r), id); err != nil {
 		api.WriteError(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
@@ -169,7 +169,7 @@ func (h *Handler) Bind(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
-	b, err := h.svc.Bind(r.Context(), h.userID(r), id, req.AppID, req.Port, req.PathPrefix)
+	b, err := h.svc.Bind(r.Context(), h.userID(r), orgIDForUser(r), id, req.AppID, req.Port, req.PathPrefix)
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "bind_failed", err.Error())
 		return
@@ -194,7 +194,7 @@ func (h *Handler) Unbind(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
-	if err := h.svc.Unbind(r.Context(), h.userID(r), id, req.AppID); err != nil {
+	if err := h.svc.Unbind(r.Context(), h.userID(r), orgIDForUser(r), id, req.AppID); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "unbind_failed", err.Error())
 		return
 	}

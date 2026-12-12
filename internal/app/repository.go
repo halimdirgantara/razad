@@ -102,6 +102,28 @@ func (r *Repository) canAccessApp(userID, appID string) (bool, error) {
 	return count > 0, err
 }
 
+func (r *Repository) firstProjectForOrg(orgID string) (string, error) {
+	var projectID string
+	err := r.db.QueryRow(
+		`SELECT id FROM projects WHERE organization_id = ? ORDER BY created_at, id LIMIT 1`, orgID,
+	).Scan(&projectID)
+	return projectID, err
+}
+
+func (r *Repository) ensureProjectInOrg(orgID string) (string, error) {
+	var projectID string
+	err := r.db.QueryRow(
+		`INSERT INTO projects (id, organization_id, name, slug, created_at, updated_at)
+		 VALUES (lower(hex(randomblob(16))), ?, 'Default Project', 'default', datetime('now'), datetime('now'))
+		 ON CONFLICT(organization_id, slug) DO UPDATE SET name = excluded.name
+		 RETURNING id`, orgID,
+	).Scan(&projectID)
+	if err != nil {
+		return "", fmt.Errorf("app: ensure project: %w", err)
+	}
+	return projectID, nil
+}
+
 func (r *Repository) firstProjectForUser(userID string) (string, error) {
 	var projectID string
 	err := r.db.QueryRow(
@@ -129,16 +151,35 @@ func (r *Repository) ensurePersonalProjectForUser(userID string) (string, error)
 	return projectID, nil
 }
 
-func (r *Repository) resolveProjectForCreate(userID, requestedProjectID string) (string, error) {
+func (r *Repository) resolveProjectForCreate(userID, orgID, requestedProjectID string) (string, error) {
 	if requestedProjectID == "" || requestedProjectID == "default" {
-		projectID, err := r.firstProjectForUser(userID)
+		if orgID == "" {
+			if projectID, err := r.firstProjectForUser(userID); err == nil {
+				return projectID, nil
+			}
+			return r.ensurePersonalProjectForUser(userID)
+		}
+		projectID, err := r.firstProjectForOrg(orgID)
 		if err == nil {
 			return projectID, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return "", fmt.Errorf("app: resolve project: %w", err)
 		}
-		return r.ensurePersonalProjectForUser(userID)
+		return r.ensureProjectInOrg(orgID)
+	}
+
+	if orgID != "" {
+		var n int
+		if err := r.db.QueryRow(
+			`SELECT COUNT(*) FROM projects WHERE id = ? AND organization_id = ?`,
+			requestedProjectID, orgID).Scan(&n); err != nil {
+			return "", fmt.Errorf("app: check project access: %w", err)
+		}
+		if n == 0 {
+			return "", ErrProjectUnavailable
+		}
+		return requestedProjectID, nil
 	}
 
 	allowed, err := r.canAccessProject(userID, requestedProjectID)
@@ -206,8 +247,8 @@ func (r *Repository) uniqueAppSlug(projectID, base string) (string, error) {
 // ---------------------------------------------------------------------------
 
 // CreateForUser inserts a new app if the user can access the project.
-func (r *Repository) CreateForUser(userID, projectID, name, gitURL, runtime, startCmd string) (*domain.App, error) {
-	resolvedProjectID, err := r.resolveProjectForCreate(userID, projectID)
+func (r *Repository) CreateForUser(userID, orgID, projectID, name, gitURL, runtime, startCmd string) (*domain.App, error) {
+	resolvedProjectID, err := r.resolveProjectForCreate(userID, orgID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -254,6 +295,19 @@ func (r *Repository) NameByID(id string) (string, error) {
 		return "", ErrNotFound
 	}
 	return nama, err
+}
+
+// AppInOrg reports whether an app belongs to the given organization.
+func (r *Repository) AppInOrg(orgID, appID string) (bool, error) {
+	var n int
+	err := r.db.QueryRow(
+		`SELECT COUNT(1) FROM apps a
+		 JOIN organization_members m ON m.organization_id = a.organization_id
+		 WHERE a.id = ? AND m.organization_id = ?`, appID, orgID).Scan(&n)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 func (r *Repository) FindByIDForUser(userID, id string) (*domain.App, error) {

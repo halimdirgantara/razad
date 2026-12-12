@@ -10,12 +10,13 @@ import "time"
 
 // User represents an authenticated human account.
 type User struct {
-	ID        string    `json:"id" db:"id"`
-	Name      string    `json:"name" db:"name"`
-	Email     string    `json:"email" db:"email"`
-	PasswordHash string `json:"-" db:"password_hash"`
-	CreatedAt time.Time `json:"created_at" db:"created_at"`
-	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`
+	ID           string    `json:"id" db:"id"`
+	Name         string    `json:"name" db:"name"`
+	Email        string    `json:"email" db:"email"`
+	PasswordHash string    `json:"-" db:"password_hash"`
+	IsOperator   bool      `json:"is_operator" db:"is_operator"`
+	CreatedAt    time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // Organization represents a tenant boundary.
@@ -74,12 +75,12 @@ type NodeAgent struct {
 
 // NodeHeartbeat is a periodic liveness signal from a node agent.
 type NodeHeartbeat struct {
-	ID        string    `json:"id" db:"id"`
-	NodeID    string    `json:"node_id" db:"node_id"`
-	CPUUsage  float64   `json:"cpu_usage" db:"cpu_usage"`
-	RAMUsage  float64   `json:"ram_usage" db:"ram_usage"`
-	DiskUsage float64   `json:"disk_usage" db:"disk_usage"`
-	LoadAvg   float64   `json:"load_avg" db:"load_avg"`
+	ID         string    `json:"id" db:"id"`
+	NodeID     string    `json:"node_id" db:"node_id"`
+	CPUUsage   float64   `json:"cpu_usage" db:"cpu_usage"`
+	RAMUsage   float64   `json:"ram_usage" db:"ram_usage"`
+	DiskUsage  float64   `json:"disk_usage" db:"disk_usage"`
+	LoadAvg    float64   `json:"load_avg" db:"load_avg"`
 	RecordedAt time.Time `json:"recorded_at" db:"recorded_at"`
 }
 
@@ -100,7 +101,7 @@ type SystemService struct {
 	ID        string    `json:"id" db:"id"`
 	ServerID  string    `json:"server_id" db:"server_id"`
 	Name      string    `json:"name" db:"name"`
-	Type      string    `json:"type" db:"type"` // systemd, nginx, postgres, certbot
+	Type      string    `json:"type" db:"type"`     // systemd, nginx, postgres, certbot
 	Status    string    `json:"status" db:"status"` // running, stopped, failed
 	CreatedAt time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`
@@ -112,19 +113,19 @@ type SystemService struct {
 
 // App represents a managed application.
 type App struct {
-	ID        string    `json:"id" db:"id"`
-	ProjectID string    `json:"project_id" db:"project_id"`
-	Name      string    `json:"name" db:"name"`
-	Slug      string    `json:"slug" db:"slug"`
-	GitURL    string    `json:"git_url,omitempty" db:"git_url"`
-	SourceType string   `json:"source_type" db:"source_type"` // git | upload
-	Runtime   string    `json:"runtime" db:"runtime"`
-	StartCmd  string    `json:"start_cmd,omitempty" db:"start_cmd"`
-	BuildCmd  string    `json:"build_cmd,omitempty" db:"build_cmd"`
-	DomainID  string    `json:"domain_id,omitempty" db:"domain_id"`
-	Status    string    `json:"status" db:"status"` // created, deploying, running, stopped, failed, deleted
-	CreatedAt time.Time `json:"created_at" db:"created_at"`
-	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`
+	ID         string    `json:"id" db:"id"`
+	ProjectID  string    `json:"project_id" db:"project_id"`
+	Name       string    `json:"name" db:"name"`
+	Slug       string    `json:"slug" db:"slug"`
+	GitURL     string    `json:"git_url,omitempty" db:"git_url"`
+	SourceType string    `json:"source_type" db:"source_type"` // git | upload
+	Runtime    string    `json:"runtime" db:"runtime"`
+	StartCmd   string    `json:"start_cmd,omitempty" db:"start_cmd"`
+	BuildCmd   string    `json:"build_cmd,omitempty" db:"build_cmd"`
+	DomainID   string    `json:"domain_id,omitempty" db:"domain_id"`
+	Status     string    `json:"status" db:"status"` // created, deploying, running, stopped, failed, deleted
+	CreatedAt  time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // AppDeployment records a single deployment attempt.
@@ -182,13 +183,13 @@ type DomainBinding struct {
 
 // SSLCertificate tracks an SSL certificate for a domain.
 type SSLCertificate struct {
-	ID           string    `json:"id" db:"id"`
-	DomainID     string    `json:"domain_id" db:"domain_id"`
-	Status       string    `json:"status" db:"status"` // issued, renewing, failed, expired
-	IssuedAt     time.Time `json:"issued_at" db:"issued_at"`
-	ExpiresAt    time.Time `json:"expires_at" db:"expires_at"`
-	RenewedAt    time.Time `json:"renewed_at,omitempty" db:"renewed_at"`
-	CreatedAt    time.Time `json:"created_at" db:"created_at"`
+	ID        string    `json:"id" db:"id"`
+	DomainID  string    `json:"domain_id" db:"domain_id"`
+	Status    string    `json:"status" db:"status"` // issued, renewing, failed, expired
+	IssuedAt  time.Time `json:"issued_at" db:"issued_at"`
+	ExpiresAt time.Time `json:"expires_at" db:"expires_at"`
+	RenewedAt time.Time `json:"renewed_at,omitempty" db:"renewed_at"`
+	CreatedAt time.Time `json:"created_at" db:"created_at"`
 }
 
 // ---------------------------------------------------------------------------
@@ -200,7 +201,7 @@ type DatabaseInstance struct {
 	ID        string    `json:"id" db:"id"`
 	ServerID  string    `json:"server_id" db:"server_id"`
 	ProjectID string    `json:"project_id" db:"project_id"`
-	Type      string    `json:"type" db:"type"` // postgresql (later: mysql, mariadb)
+	Type      string    `json:"type" db:"type"`     // postgresql (later: mysql, mariadb)
 	Status    string    `json:"status" db:"status"` // provisioning, running, failed, deleting
 	Port      int       `json:"port" db:"port"`
 	CreatedAt time.Time `json:"created_at" db:"created_at"`
@@ -243,24 +244,24 @@ type AIPolicy struct {
 
 // AIActionTemplate defines a whitelisted AI action with parameters.
 type AIActionTemplate struct {
-	ID         string    `json:"id" db:"id"`
-	PolicyID   string    `json:"policy_id" db:"policy_id"`
-	Name       string    `json:"name" db:"name"`
-	Destructive bool     `json:"destructive" db:"destructive"` // must be false for AI
+	ID          string    `json:"id" db:"id"`
+	PolicyID    string    `json:"policy_id" db:"policy_id"`
+	Name        string    `json:"name" db:"name"`
+	Destructive bool      `json:"destructive" db:"destructive"`   // must be false for AI
 	ParamSchema string    `json:"param_schema" db:"param_schema"` // JSON schema
-	CreatedAt  time.Time `json:"created_at" db:"created_at"`
+	CreatedAt   time.Time `json:"created_at" db:"created_at"`
 }
 
 // AIAction records a single AI action proposal and its outcome.
 type AIAction struct {
-	ID          string    `json:"id" db:"id"`
-	AppID       string    `json:"app_id" db:"app_id"`
-	TemplateID  string    `json:"template_id" db:"template_id"`
-	Proposal    string    `json:"proposal" db:"proposal"`
-	PolicyResult string   `json:"policy_result" db:"policy_result"` // allowed, denied
-	Executed    bool      `json:"executed" db:"executed"`
-	Result      string    `json:"result,omitempty" db:"result"`
-	CreatedAt   time.Time `json:"created_at" db:"created_at"`
+	ID           string    `json:"id" db:"id"`
+	AppID        string    `json:"app_id" db:"app_id"`
+	TemplateID   string    `json:"template_id" db:"template_id"`
+	Proposal     string    `json:"proposal" db:"proposal"`
+	PolicyResult string    `json:"policy_result" db:"policy_result"` // allowed, denied
+	Executed     bool      `json:"executed" db:"executed"`
+	Result       string    `json:"result,omitempty" db:"result"`
+	CreatedAt    time.Time `json:"created_at" db:"created_at"`
 }
 
 // ---------------------------------------------------------------------------
@@ -300,34 +301,34 @@ type LogSource struct {
 
 // BillingAccount links billing info to an organization.
 type BillingAccount struct {
-	ID            string    `json:"id" db:"id"`
-	OrganizationID string   `json:"organization_id" db:"organization_id"`
-	Provider      string    `json:"provider" db:"provider"`
-	ProviderID    string    `json:"provider_id" db:"provider_id"`
-	CreatedAt     time.Time `json:"created_at" db:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at" db:"updated_at"`
+	ID             string    `json:"id" db:"id"`
+	OrganizationID string    `json:"organization_id" db:"organization_id"`
+	Provider       string    `json:"provider" db:"provider"`
+	ProviderID     string    `json:"provider_id" db:"provider_id"`
+	CreatedAt      time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // Subscription represents a billing subscription.
 type Subscription struct {
-	ID               string    `json:"id" db:"id"`
-	BillingAccountID string    `json:"billing_account_id" db:"billing_account_id"`
-	Plan             string    `json:"plan" db:"plan"`
-	Status           string    `json:"status" db:"status"` // active, canceled, past_due
+	ID                 string    `json:"id" db:"id"`
+	BillingAccountID   string    `json:"billing_account_id" db:"billing_account_id"`
+	Plan               string    `json:"plan" db:"plan"`
+	Status             string    `json:"status" db:"status"` // active, canceled, past_due
 	CurrentPeriodStart time.Time `json:"current_period_start" db:"current_period_start"`
 	CurrentPeriodEnd   time.Time `json:"current_period_end" db:"current_period_end"`
-	CreatedAt        time.Time `json:"created_at" db:"created_at"`
+	CreatedAt          time.Time `json:"created_at" db:"created_at"`
 }
 
 // Invoice represents a billing invoice.
 type Invoice struct {
-	ID               string    `json:"id" db:"id"`
-	SubscriptionID   string    `json:"subscription_id" db:"subscription_id"`
-	Amount           int64     `json:"amount" db:"amount"` // cents
-	Currency         string    `json:"currency" db:"currency"`
-	Status           string    `json:"status" db:"status"` // pending, paid, failed
-	PaidAt           time.Time `json:"paid_at,omitempty" db:"paid_at"`
-	CreatedAt        time.Time `json:"created_at" db:"created_at"`
+	ID             string    `json:"id" db:"id"`
+	SubscriptionID string    `json:"subscription_id" db:"subscription_id"`
+	Amount         int64     `json:"amount" db:"amount"` // cents
+	Currency       string    `json:"currency" db:"currency"`
+	Status         string    `json:"status" db:"status"` // pending, paid, failed
+	PaidAt         time.Time `json:"paid_at,omitempty" db:"paid_at"`
+	CreatedAt      time.Time `json:"created_at" db:"created_at"`
 }
 
 // UsageRecord tracks resource usage for billing.
@@ -341,13 +342,13 @@ type UsageRecord struct {
 
 // ProvisioningJob tracks infrastructure provisioning operations.
 type ProvisioningJob struct {
-	ID        string    `json:"id" db:"id"`
-	OrgID     string    `json:"org_id" db:"org_id"`
-	Type      string    `json:"type" db:"type"` // create_vps, install_agent, etc.
-	Status    string    `json:"status" db:"status"` // pending, running, success, failed
-	Provider  string    `json:"provider" db:"provider"`
-	ProviderID string   `json:"provider_id,omitempty" db:"provider_id"`
-	Error     string    `json:"error,omitempty" db:"error"`
-	CreatedAt time.Time `json:"created_at" db:"created_at"`
-	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`
+	ID         string    `json:"id" db:"id"`
+	OrgID      string    `json:"org_id" db:"org_id"`
+	Type       string    `json:"type" db:"type"`     // create_vps, install_agent, etc.
+	Status     string    `json:"status" db:"status"` // pending, running, success, failed
+	Provider   string    `json:"provider" db:"provider"`
+	ProviderID string    `json:"provider_id,omitempty" db:"provider_id"`
+	Error      string    `json:"error,omitempty" db:"error"`
+	CreatedAt  time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at" db:"updated_at"`
 }

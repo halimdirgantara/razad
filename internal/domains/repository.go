@@ -37,6 +37,18 @@ func (r *Repository) Create(orgID, name string, targetPort int, tlsEnabled bool)
 }
 
 // FindByID retrieves a domain by ID.
+func (r *Repository) FindByIDForOrg(orgID, id string) (*Domain, error) {
+	d := &Domain{}
+	err := r.db.QueryRow(
+		`SELECT id, organization_id, name, target_port, tls_enabled, status, created_at, updated_at
+		 FROM domains WHERE id = ? AND organization_id = ?`, id, orgID,
+	).Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
 func (r *Repository) FindByID(id string) (*Domain, error) {
 	d := &Domain{}
 	err := r.db.QueryRow(
@@ -182,4 +194,13 @@ func (r *Repository) ListBindings(domainID string) ([]Binding, error) {
 func (r *Repository) DeleteBindingsByApp(appID string) error {
 	_, err := r.db.Exec(`DELETE FROM domain_bindings WHERE app_id = ?`, appID)
 	return err
+}
+
+// DomainInOrg reports whether a domain name belongs to an organization.
+func (r *Repository) DomainInOrg(orgID, name string) (bool, error) {
+	var n int
+	if err := r.db.QueryRow(`SELECT COUNT(1) FROM domains WHERE organization_id = ? AND name = ?`, orgID, name).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }

@@ -111,8 +111,12 @@ func (h *Handler) ListEvents(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusForbidden, "forbidden", "cannot view other users' audit events")
 		return
 	}
-	// Reset the actor filter if wildcard requested.
+	// The wildcard spans every tenant, so it is operator-only.
 	if q.Get("actor") == "*" {
+		if !auth.IsOperator(r) {
+			api.WriteError(w, http.StatusForbidden, "forbidden", "operator only")
+			return
+		}
 		f.ActorUserID = ""
 	}
 

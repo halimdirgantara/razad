@@ -100,7 +100,7 @@ func TestUploadHandlerAcceptsTarGz(t *testing.T) {
 	svc, h := setupUploadTest(t)
 
 	// setupUploadTest calls setupTestDB which seeds testUserID as admin of testOrgID/testProjectID.
-	app, err := svc.Create(testUserID, CreateAppRequest{ProjectID: testProjectID, Name: "upload-test"})
+	app, err := svc.Create(testUserID, "", CreateAppRequest{ProjectID: testProjectID, Name: "upload-test"})
 	if err != nil {
 		t.Fatalf("Create app: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestUploadHandlerAcceptsTarGz(t *testing.T) {
 
 func TestUploadHandlerRejectsUnknownExtension(t *testing.T) {
 	svc, h := setupUploadTest(t)
-	app, _ := svc.Create(testUserID, CreateAppRequest{ProjectID: testProjectID, Name: "x"})
+	app, _ := svc.Create(testUserID, "", CreateAppRequest{ProjectID: testProjectID, Name: "x"})
 
 	req := uploadRequest(t, "/api/v1/apps/"+app.ID+"/upload", "foo.exe", []byte("not an archive"), testUserID)
 	rr := httptest.NewRecorder()
@@ -185,7 +185,7 @@ func TestUploadHandlerRejectsNonPOST(t *testing.T) {
 
 func TestUploadHandlerMissingArchiveField(t *testing.T) {
 	svc, h := setupUploadTest(t)
-	app, _ := svc.Create(testUserID, CreateAppRequest{ProjectID: testProjectID, Name: "x"})
+	app, _ := svc.Create(testUserID, "", CreateAppRequest{ProjectID: testProjectID, Name: "x"})
 
 	body := &bytes.Buffer{}
 	mw := multipart.NewWriter(body)
@@ -244,7 +244,7 @@ func TestTarAbsolutePathRejected(t *testing.T) {
 
 func TestEnvKeyDeleteRemovesSingleKey(t *testing.T) {
 	svc, h := setupUploadTest(t)
-	app, _ := svc.Create(testUserID, CreateAppRequest{ProjectID: testProjectID, Name: "x"})
+	app, _ := svc.Create(testUserID, "", CreateAppRequest{ProjectID: testProjectID, Name: "x"})
 
 	if err := svc.SetEnvVars(testUserID, app.ID, []EnvVarInput{
 		{Key: "KEEP", Value: "yes"},

@@ -40,6 +40,25 @@ func newLocalRunner(dataDir string) *localRunner {
 	}
 }
 
+// lingkunganAplikasi builds a minimal environment for app code. The daemon's
+// own environment is not inherited: RAZAD_SECRET_KEY and every other daemon
+// setting stay out of reach of the application process.
+func lingkunganAplikasi(workDir string, extra []string) []string {
+	base := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + workDir,
+		"PWD=" + workDir,
+		"TMPDIR=" + filepath.Join(workDir, ".tmp"),
+	}
+	for _, key := range []string{"LANG", "LC_ALL", "TZ"} {
+		if v := os.Getenv(key); v != "" {
+			base = append(base, key+"="+v)
+		}
+	}
+	_ = os.MkdirAll(filepath.Join(workDir, ".tmp"), 0o700)
+	return append(base, extra...)
+}
+
 func (r *localRunner) Start(ctx context.Context, name, command string, env []string, workDir string) error {
 	// Ensure PID directory exists
 	if err := os.MkdirAll(r.pidDir, 0755); err != nil {
@@ -66,7 +85,7 @@ func (r *localRunner) Start(ctx context.Context, name, command string, env []str
 	// stop, kalau tidak port tetap dipegang dan deploy berikutnya gagal start.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Dir = workDir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = lingkunganAplikasi(workDir, env)
 
 	// Capture stdout/stderr to app log file
 	logDir := filepath.Join(r.dataDir, "logs", name)

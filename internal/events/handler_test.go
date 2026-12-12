@@ -41,6 +41,7 @@ func siapkan(t *testing.T) *perlengkapan {
 	authRepo := auth.NewRepository(db)
 	orgRepo := org.NewRepository(db)
 	projectRepo := projects.NewRepository(db)
+	_, _ = db.Exec(`UPDATE users SET is_operator = 1`)
 	appRepo := app.NewRepository(db)
 	auditSvc := audit.NewService(db)
 	jobSvc := job.NewService(job.NewRepository(db))
@@ -65,7 +66,7 @@ func siapkan(t *testing.T) *perlengkapan {
 	if err != nil {
 		t.Fatal(err)
 	}
-	aplikasi, err := appRepo.CreateForUser(u1.ID, proyek.ID, "Toko Uji", "", "node", "")
+	aplikasi, err := appRepo.CreateForUser(u1.ID, "", proyek.ID, "Toko Uji", "", "node", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +106,9 @@ func siapkan(t *testing.T) *perlengkapan {
 
 func (p *perlengkapan) minta(userID, query string) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/events"+query, nil)
-	return r.WithContext(requestctx.WithUserID(context.Background(), userID))
+	ctx := requestctx.WithUserID(context.Background(), userID)
+	ctx = context.WithValue(ctx, auth.ContextUserKey, &auth.UserInfo{ID: userID, IsOperator: true})
+	return r.WithContext(ctx)
 }
 
 func baca(t *testing.T, rec *httptest.ResponseRecorder) []Event {

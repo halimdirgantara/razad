@@ -30,10 +30,15 @@ func NewService(baseDir string) *Service {
 	return &Service{baseDir: baseDir}
 }
 
+var namaSah = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
 // Validate checks the binding for obvious mistakes before rendering.
 func (s *Service) Validate(binding Binding) error {
 	if strings.TrimSpace(binding.Name) == "" {
 		return fmt.Errorf("proxy: name is required")
+	}
+	if !namaSah.MatchString(binding.Name) {
+		return fmt.Errorf("proxy: name may only contain lowercase letters, digits and dashes")
 	}
 	if err := validateHostname(binding.Domain); err != nil {
 		return fmt.Errorf("proxy: invalid domain: %w", err)

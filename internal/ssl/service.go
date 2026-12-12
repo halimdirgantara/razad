@@ -37,18 +37,19 @@ type Request struct {
 
 // Certificate is the on-disk representation of an SSL certificate.
 type Certificate struct {
-	ID         string     `json:"id"`
-	DomainID   string     `json:"domain_id"`
-	Issuer     string     `json:"issuer"`
-	Status     string     `json:"status"` // pending, issuing, issued, renewing, failed, expired
-	CommonName string     `json:"common_name"`
-	Serial     string     `json:"serial,omitempty"`
-	IssuedAt   *time.Time `json:"issued_at,omitempty"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	RenewedAt  *time.Time `json:"renewed_at,omitempty"`
-	LastError  string     `json:"last_error,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	ID             string     `json:"id"`
+	OrganizationID string     `json:"organization_id,omitempty"`
+	DomainID       string     `json:"domain_id"`
+	Issuer         string     `json:"issuer"`
+	Status         string     `json:"status"` // pending, issuing, issued, renewing, failed, expired
+	CommonName     string     `json:"common_name"`
+	Serial         string     `json:"serial,omitempty"`
+	IssuedAt       *time.Time `json:"issued_at,omitempty"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	RenewedAt      *time.Time `json:"renewed_at,omitempty"`
+	LastError      string     `json:"last_error,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 // Issuer abstracts certbot execution so tests can inject a fake. The
@@ -138,7 +139,7 @@ func (s *Service) Paths(domain string) (certPath, keyPath string, err error) {
 }
 
 // Issue requests and stores a new certificate.
-func (s *Service) Issue(ctx context.Context, userID string, req Request) (*Certificate, error) {
+func (s *Service) Issue(ctx context.Context, userID, orgID string, req Request) (*Certificate, error) {
 	if err := s.ValidateRequest(req); err != nil {
 		return nil, err
 	}
@@ -146,8 +147,12 @@ func (s *Service) Issue(ctx context.Context, userID string, req Request) (*Certi
 		return nil, errors.New("ssl: repository not configured")
 	}
 
-	// Mark any existing row as superseded.
-	existing, _ := s.repo.FindByDomain(req.Domain)
+	if orgID == "" {
+		return nil, ErrOrgRequired
+	}
+
+	// Mark any existing row in this organization as superseded.
+	existing, _ := s.repo.FindByDomainForOrg(req.Domain, orgID)
 	if existing != nil {
 		_ = s.repo.SetStatus(existing.ID, "superseded")
 	}
@@ -158,6 +163,7 @@ func (s *Service) Issue(ctx context.Context, userID string, req Request) (*Certi
 		return nil, err
 	}
 	cert.DomainID = req.DomainID
+	cert.OrganizationID = orgID
 	cert.Status = "issued"
 	if existing != nil {
 		cert.ID = existing.ID
@@ -174,22 +180,44 @@ func (s *Service) Issue(ctx context.Context, userID string, req Request) (*Certi
 }
 
 // Renew renews an existing certificate.
-func (s *Service) Renew(ctx context.Context, userID, domain string) (*Certificate, error) {
+func (s *Service) Renew(ctx context.Context, userID, orgID, domain string) (*Certificate, error) {
 	if err := validateDomain(domain); err != nil {
 		return nil, err
 	}
 	if s.repo == nil {
 		return nil, errors.New("ssl: repository not configured")
 	}
+	if orgID == "" {
+		return nil, ErrOrgRequired
+	}
+	admin, err := s.repo.MemberIsAdmin(orgID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !admin {
+		return nil, ErrForbidden
+	}
+	existing, err := s.repo.FindByDomainForOrg(domain, orgID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if existing.Status == "issuing" || existing.Status == "renewing" {
+		return nil, ErrInProgress
+	}
 	cert, err := s.issuer.Renew(ctx, domain)
 	if err != nil {
 		s.record(ctx, userID, "ssl.renew.failed", "certificate", domain, map[string]any{"error": err.Error()})
 		return nil, err
 	}
-	// Preserve the persisted ID by looking up the existing record.
-	existing, _ := s.repo.FindByDomain(domain)
-	if existing != nil {
-		cert.ID = existing.ID
+	// Update the existing row without dropping its tenant link or history.
+	cert.ID = existing.ID
+	cert.OrganizationID = existing.OrganizationID
+	cert.DomainID = existing.DomainID
+	if cert.IssuedAt == nil {
+		cert.IssuedAt = existing.IssuedAt
 	}
 	if err := s.repo.Update(cert); err != nil {
 		return nil, err
@@ -199,24 +227,34 @@ func (s *Service) Renew(ctx context.Context, userID, domain string) (*Certificat
 }
 
 // List returns all certificates.
-func (s *Service) List() ([]Certificate, error) {
+func (s *Service) ListAll() ([]Certificate, error) {
 	if s.repo == nil {
 		return nil, errors.New("ssl: repository not configured")
 	}
 	return s.repo.List()
 }
 
-// Get returns a certificate by ID.
-func (s *Service) Get(id string) (*Certificate, error) {
+func (s *Service) List(orgID string) ([]Certificate, error) {
 	if s.repo == nil {
 		return nil, errors.New("ssl: repository not configured")
 	}
-	return s.repo.FindByID(id)
+	return s.repo.ListByOrg(orgID)
+}
+
+// Get returns a certificate by ID.
+func (s *Service) Get(orgID, id string) (*Certificate, error) {
+	if s.repo == nil {
+		return nil, errors.New("ssl: repository not configured")
+	}
+	if orgID == "" {
+		return nil, ErrOrgRequired
+	}
+	return s.repo.FindByIDForOrg(orgID, id)
 }
 
 // Status returns the lifecycle status of a certificate.
-func (s *Service) Status(id string) (string, error) {
-	cert, err := s.Get(id)
+func (s *Service) Status(orgID, id string) (string, error) {
+	cert, err := s.Get(orgID, id)
 	if err != nil {
 		return "", err
 	}
@@ -321,9 +359,9 @@ func (r *Repository) Create(c *Certificate) error {
 		renewedAt = sql.NullTime{Time: *c.RenewedAt, Valid: true}
 	}
 	_, err := r.db.Exec(
-		`INSERT INTO certificates (id, domain_id, issuer, status, common_name, serial, issued_at, expires_at, renewed_at, last_error, created_at, updated_at)
-		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
-		c.DomainID, c.Issuer, c.Status, c.CommonName, c.Serial,
+		`INSERT INTO certificates (id, organization_id, domain_id, issuer, status, common_name, serial, issued_at, expires_at, renewed_at, last_error, created_at, updated_at)
+		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+		nullString(c.OrganizationID), c.DomainID, c.Issuer, c.Status, c.CommonName, c.Serial,
 		nullableTime(issuedAt), nullableTime(expiresAt), nullableTime(renewedAt),
 		c.LastError,
 	)
@@ -350,10 +388,11 @@ func (r *Repository) Update(c *Certificate) error {
 	}
 	_, err := r.db.Exec(
 		`UPDATE certificates
-		 SET domain_id = ?, issuer = ?, status = ?, common_name = ?, serial = ?,
+		 SET organization_id = COALESCE(NULLIF(?, ''), organization_id),
+		     domain_id = ?, issuer = ?, status = ?, common_name = ?, serial = ?,
 		     issued_at = ?, expires_at = ?, renewed_at = ?, last_error = ?, updated_at = datetime('now')
 		 WHERE id = ?`,
-		c.DomainID, c.Issuer, c.Status, c.CommonName, c.Serial,
+		c.OrganizationID, c.DomainID, c.Issuer, c.Status, c.CommonName, c.Serial,
 		nullableTime(issuedAt), nullableTime(expiresAt), nullableTime(renewedAt),
 		c.LastError, c.ID,
 	)
@@ -370,6 +409,102 @@ func (r *Repository) SetStatus(id, status string) error {
 		status, id,
 	)
 	return err
+}
+
+// FindByIDForOrg retrieves a certificate scoped to its organization.
+func (r *Repository) FindByIDForOrg(orgID, id string) (*Certificate, error) {
+	c := &Certificate{}
+	var issuedAt, expiresAt, renewedAt sql.NullTime
+	var domainID, serial, lastError, org sql.NullString
+	err := r.db.QueryRow(
+		`SELECT id, organization_id, domain_id, issuer, status, common_name, serial, issued_at, expires_at, renewed_at, last_error, created_at, updated_at
+		 FROM certificates WHERE id = ? AND organization_id = ?`, id, orgID,
+	).Scan(&c.ID, &org, &domainID, &c.Issuer, &c.Status, &c.CommonName, &serial,
+		&issuedAt, &expiresAt, &renewedAt, &lastError, &c.CreatedAt, &c.UpdatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("ssl: find by id: %w", err)
+	}
+	c.OrganizationID = org.String
+	c.DomainID = domainID.String
+	c.Serial = serial.String
+	c.LastError = lastError.String
+	if issuedAt.Valid {
+		c.IssuedAt = &issuedAt.Time
+	}
+	if expiresAt.Valid {
+		c.ExpiresAt = &expiresAt.Time
+	}
+	if renewedAt.Valid {
+		c.RenewedAt = &renewedAt.Time
+	}
+	return c, nil
+}
+
+// FindByDomainForOrg returns the most recent certificate for a domain in one
+// organization.
+func (r *Repository) FindByDomainForOrg(domain, orgID string) (*Certificate, error) {
+	c := &Certificate{}
+	var issuedAt, expiresAt, renewedAt sql.NullTime
+	var domainID, serial, lastError, org sql.NullString
+	err := r.db.QueryRow(
+		`SELECT id, organization_id, domain_id, issuer, status, common_name, serial, issued_at, expires_at, renewed_at, last_error, created_at, updated_at
+		 FROM certificates WHERE common_name = ? AND organization_id = ?
+		 ORDER BY created_at DESC LIMIT 1`, domain, orgID,
+	).Scan(&c.ID, &org, &domainID, &c.Issuer, &c.Status, &c.CommonName, &serial,
+		&issuedAt, &expiresAt, &renewedAt, &lastError, &c.CreatedAt, &c.UpdatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("ssl: find by domain: %w", err)
+	}
+	c.OrganizationID = org.String
+	c.DomainID = domainID.String
+	c.Serial = serial.String
+	c.LastError = lastError.String
+	if issuedAt.Valid {
+		c.IssuedAt = &issuedAt.Time
+	}
+	if expiresAt.Valid {
+		c.ExpiresAt = &expiresAt.Time
+	}
+	if renewedAt.Valid {
+		c.RenewedAt = &renewedAt.Time
+	}
+	return c, nil
+}
+
+// ListByOrg returns certificates owned by one organization.
+func (r *Repository) ListByOrg(orgID string) ([]Certificate, error) {
+	rows, err := r.db.Query(
+		`SELECT id, organization_id, domain_id, issuer, status, common_name, serial, issued_at, expires_at, renewed_at, last_error, created_at, updated_at
+		 FROM certificates WHERE organization_id = ? ORDER BY created_at DESC`, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("ssl: list: %w", err)
+	}
+	defer rows.Close()
+	var out []Certificate
+	for rows.Next() {
+		var c Certificate
+		var issuedAt, expiresAt, renewedAt sql.NullTime
+		var domainID, serial, lastError, org sql.NullString
+		if err := rows.Scan(&c.ID, &org, &domainID, &c.Issuer, &c.Status, &c.CommonName, &serial,
+			&issuedAt, &expiresAt, &renewedAt, &lastError, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("ssl: scan certificate: %w", err)
+		}
+		c.OrganizationID = org.String
+		c.DomainID = domainID.String
+		c.Serial = serial.String
+		c.LastError = lastError.String
+		if issuedAt.Valid {
+			c.IssuedAt = &issuedAt.Time
+		}
+		if expiresAt.Valid {
+			c.ExpiresAt = &expiresAt.Time
+		}
+		if renewedAt.Valid {
+			c.RenewedAt = &renewedAt.Time
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // FindByID retrieves a certificate by ID.
@@ -508,6 +643,13 @@ func (r *Repository) Delete(id string) error {
 	return err
 }
 
+func nullString(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
 func nullableTime(t sql.NullTime) any {
 	if !t.Valid {
 		return nil
@@ -566,7 +708,7 @@ func (s *Service) Delete(ctx context.Context, actorID, orgID, id string) error {
 	if !admin {
 		return ErrForbidden
 	}
-	cert, err := s.repo.FindByID(id)
+	cert, err := s.repo.FindByIDForOrg(orgID, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound

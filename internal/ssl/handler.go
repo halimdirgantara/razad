@@ -48,7 +48,12 @@ func (h *Handler) Issue(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
-	cert, err := h.svc.Issue(r.Context(), userID, req)
+	orgID := requestctx.OrgID(r.Context())
+	if orgID == "" {
+		api.WriteError(w, http.StatusBadRequest, "missing_org", "no active organization")
+		return
+	}
+	cert, err := h.svc.Issue(r.Context(), userID, orgID, req)
 	if err != nil {
 		code := "issue_failed"
 		status := http.StatusBadRequest
@@ -81,9 +86,23 @@ func (h *Handler) Renew(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
-	cert, err := h.svc.Renew(r.Context(), userID, body.Domain)
+	orgID := requestctx.OrgID(r.Context())
+	if orgID == "" {
+		api.WriteError(w, http.StatusBadRequest, "missing_org", "no active organization")
+		return
+	}
+	cert, err := h.svc.Renew(r.Context(), userID, orgID, body.Domain)
 	if err != nil {
-		api.WriteError(w, http.StatusBadGateway, "renew_failed", err.Error())
+		switch {
+		case errors.Is(err, ErrForbidden):
+			api.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
+		case errors.Is(err, ErrNotFound):
+			api.WriteError(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, ErrInProgress):
+			api.WriteError(w, http.StatusConflict, "in_progress", err.Error())
+		default:
+			api.WriteError(w, http.StatusBadGateway, "renew_failed", err.Error())
+		}
 		return
 	}
 	api.WriteJSON(w, http.StatusOK, cert)
@@ -95,7 +114,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
 		return
 	}
-	certs, err := h.svc.List()
+	certs, err := h.svc.List(requestctx.OrgID(r.Context()))
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "list_failed", err.Error())
 		return
@@ -117,7 +136,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing certificate id")
 		return
 	}
-	cert, err := h.svc.Get(id)
+	cert, err := h.svc.Get(requestctx.OrgID(r.Context()), id)
 	if err != nil {
 		api.WriteError(w, http.StatusNotFound, "not_found", "certificate not found")
 		return
@@ -137,7 +156,7 @@ func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing certificate id")
 		return
 	}
-	status, err := h.svc.Status(id)
+	status, err := h.svc.Status(requestctx.OrgID(r.Context()), id)
 	if err != nil {
 		api.WriteError(w, http.StatusNotFound, "not_found", "certificate not found")
 		return

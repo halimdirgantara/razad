@@ -41,9 +41,9 @@ func (r *Repository) FindByEmail(email string) (*domain.User, error) {
 	user := &domain.User{}
 
 	err := r.db.QueryRow(
-		`SELECT id, name, email, password_hash, created_at, updated_at
+		`SELECT id, name, email, password_hash, is_operator, created_at, updated_at
 		 FROM users WHERE email = ?`, email,
-	).Scan(&user.ID, &user.Name, &user.Email, &user.PasswordHash, &user.CreatedAt, &user.UpdatedAt)
+	).Scan(&user.ID, &user.Name, &user.Email, &user.PasswordHash, &user.IsOperator, &user.CreatedAt, &user.UpdatedAt)
 
 	if err != nil {
 		return nil, fmt.Errorf("auth: find by email: %w", err)
@@ -57,9 +57,9 @@ func (r *Repository) FindByID(id string) (*domain.User, error) {
 	user := &domain.User{}
 
 	err := r.db.QueryRow(
-		`SELECT id, name, email, password_hash, created_at, updated_at
+		`SELECT id, name, email, password_hash, is_operator, created_at, updated_at
 		 FROM users WHERE id = ?`, id,
-	).Scan(&user.ID, &user.Name, &user.Email, &user.PasswordHash, &user.CreatedAt, &user.UpdatedAt)
+	).Scan(&user.ID, &user.Name, &user.Email, &user.PasswordHash, &user.IsOperator, &user.CreatedAt, &user.UpdatedAt)
 
 	if err != nil {
 		return nil, fmt.Errorf("auth: find by id: %w", err)
@@ -73,10 +73,10 @@ func (r *Repository) CreateSession(userID, token string, expiresAt time.Time, cl
 	session := &Session{}
 
 	err := r.db.QueryRow(
-		`INSERT INTO sessions (id, user_id, token, ip, user_agent, expires_at, created_at)
+		`INSERT INTO sessions (id, user_id, token_hash, ip, user_agent, expires_at, created_at)
 		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, datetime('now'))
-		 RETURNING id, user_id, token, ip, user_agent, expires_at, created_at`,
-		userID, token, client.IP, client.UserAgent, expiresAt,
+		 RETURNING id, user_id, token_hash, ip, user_agent, expires_at, created_at`,
+		userID, hashToken(token), client.IP, client.UserAgent, expiresAt,
 	).Scan(&session.ID, &session.UserID, &session.Token, &session.IP, &session.UserAgent, &session.ExpiresAt, &session.CreatedAt)
 
 	if err != nil {
@@ -91,8 +91,8 @@ func (r *Repository) FindSession(token string) (*Session, error) {
 	session := &Session{}
 
 	err := r.db.QueryRow(
-		`SELECT id, user_id, token, ip, user_agent, expires_at, created_at
-		 FROM sessions WHERE token = ?`, token,
+		`SELECT id, user_id, token_hash, ip, user_agent, expires_at, created_at
+		 FROM sessions WHERE token_hash = ?`, hashToken(token),
 	).Scan(&session.ID, &session.UserID, &session.Token, &session.IP, &session.UserAgent, &session.ExpiresAt, &session.CreatedAt)
 
 	if err != nil {
@@ -104,7 +104,7 @@ func (r *Repository) FindSession(token string) (*Session, error) {
 
 // DeleteSession removes a session.
 func (r *Repository) DeleteSession(token string) error {
-	_, err := r.db.Exec(`DELETE FROM sessions WHERE token = ?`, token)
+	_, err := r.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, hashToken(token))
 	return err
 }
 
@@ -116,7 +116,7 @@ func (r *Repository) DeleteSession(token string) error {
 // datetime('now') would misjudge sessions created in another timezone.
 func (r *Repository) ListSessions(userID string) ([]Session, error) {
 	rows, err := r.db.Query(
-		`SELECT id, user_id, token, ip, user_agent, expires_at, created_at
+		`SELECT id, user_id, token_hash, ip, user_agent, expires_at, created_at
 		 FROM sessions WHERE user_id = ?
 		 ORDER BY created_at DESC, rowid DESC`, userID)
 	if err != nil {
@@ -149,7 +149,7 @@ func (r *Repository) DeleteSessionByID(userID, id string) (int64, error) {
 
 // DeleteOtherSessions removes every session of the user except keepToken.
 func (r *Repository) DeleteOtherSessions(userID, keepToken string) (int64, error) {
-	res, err := r.db.Exec(`DELETE FROM sessions WHERE user_id = ? AND token <> ?`, userID, keepToken)
+	res, err := r.db.Exec(`DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?`, userID, hashToken(keepToken))
 	if err != nil {
 		return 0, fmt.Errorf("auth: delete other sessions: %w", err)
 	}
@@ -176,4 +176,20 @@ func (r *Repository) UpdateName(userID, name string) error {
 		return fmt.Errorf("auth: update name: %w", err)
 	}
 	return nil
+}
+
+// SetOperator grants or revokes daemon-operator authority.
+func (r *Repository) SetOperator(userID string, operator bool) error {
+	value := 0
+	if operator {
+		value = 1
+	}
+	_, err := r.db.Exec(`UPDATE users SET is_operator = ?, updated_at = datetime('now') WHERE id = ?`, value, userID)
+	return err
+}
+
+// DeleteAllSessions signs a user out everywhere.
+func (r *Repository) DeleteAllSessions(userID string) error {
+	_, err := r.db.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID)
+	return err
 }

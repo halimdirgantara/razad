@@ -2,6 +2,64 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.13.0] - 2026-12-12
+
+Security release from the `razad/run-1` audit. Six confirmed findings and the
+runtime-independent half of the needs-validation list are fixed; every tenant
+boundary that used to trust a path id now carries an organization or operator
+check.
+
+### Security
+- **Backups, jobs, the all-app log feed and the audit wildcard are operator-only.**
+  The seeded `admin@razad.local` account is an operator; `RAZAD_OPERATOR_EMAILS`
+  grants the role to named accounts. A member now gets `403` instead of every
+  tenant's database archive, job output or audit trail.
+- **Session tokens are stored as SHA-256 digests.** A stolen database or backup
+  can no longer be replayed as a live session. The sessions table is rebuilt by
+  migration `0010`, so everyone signs in once after upgrading.
+- **The bootstrap admin no longer uses a fixed password.** `RAZAD_ADMIN_PASSWORD`
+  is honoured when set; otherwise a random password is written to
+  `<data>/initial-admin-password.txt` (0600) and only the path is logged.
+- **Domains belong to their organization.** `GET/PATCH/DELETE /domains/{id}` and
+  bind/unbind are scoped by `organization_id`, and bind verifies the app is in
+  the same organization.
+- **Certificates carry `organization_id`.** List/get/status filter by the active
+  organization; delete and renew require an admin of the certificate's own
+  organization. Renewal preserves the tenant link and issuance history.
+- **Proxy apply is name-safe and domain-owned.** The binding name must match
+  `^[a-z0-9][a-z0-9-]{0,62}$`, and the domain must belong to the caller's
+  organization, so `../` can no longer write outside the nginx tree.
+- **Outbound URLs are guarded (`internal/safeurl`).** Webhooks and AI provider
+  URLs reject loopback, private, link-local and multicast destinations at
+  validation and again at dial time; redirects are re-validated. Local Ollama
+  remains allowed on loopback; set `RAZAD_ALLOW_PRIVATE_EGRESS=1` for other
+  intentional private endpoints (and in tests).
+- **App processes get a minimal environment.** `RAZAD_*` settings, including
+  `RAZAD_SECRET_KEY`, are no longer inherited by build or start commands.
+- **Restore no longer follows destination symlinks.** The data-directory copy
+  uses `os.Root` and refuses symlinked or non-regular entries.
+- **Request bodies are capped at 1 MiB** by router middleware (uploads keep
+  their own multipart limit).
+- **Login is also throttled per client address** (30 failures per 5 minutes) in
+  addition to the per-address-and-email limit.
+- **WebSocket subscriptions are authorized.** An app id must be visible to the
+  caller, the all-apps stream is operator-only, and revoked sessions are closed
+  at the next ping.
+
+### Changed
+- App creation without `project_id` resolves the default project inside the
+  active organization instead of the caller's oldest project across orgs.
+- Database provisioning is capped at 20 instances per owner.
+- Deleting an app removes its work directory and logs.
+- Installer validation accepts only safe characters for the service user,
+  group and unit name.
+- Release workflow: `contents: read` by default with write only on the publish
+  job, `persist-credentials: false`, tag format validation, QEMU via
+  `docker/setup-qemu-action` instead of a privileged helper, and
+  `GOTOOLCHAIN=local`.
+- The sidebar hides Backups, Jobs and the global Logs feed from non-operators;
+  those surfaces answer `403` rather than leaking data.
+
 ## [0.12.0] - 2026-12-12
 
 ### Added
@@ -285,6 +343,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.13.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.0
 [0.12.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.12.0
 [0.11.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.11.0
 [0.10.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.10.0

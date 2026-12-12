@@ -45,7 +45,8 @@ type LoginResponse struct {
 
 // UserInfo is the safe (no password hash) user representation.
 type UserInfo struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Email      string `json:"email"`
+	IsOperator bool   `json:"is_operator"`
 }

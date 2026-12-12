@@ -130,7 +130,7 @@ func (s *Service) recordAudit(ctx context.Context, actorID, action, entityType, 
 }
 
 // Create creates a new application record.
-func (s *Service) Create(userID string, req CreateAppRequest) (*domain.App, error) {
+func (s *Service) Create(userID, orgID string, req CreateAppRequest) (*domain.App, error) {
 	if req.Name == "" {
 		return nil, fmt.Errorf("app: name is required")
 	}
@@ -142,7 +142,7 @@ func (s *Service) Create(userID string, req CreateAppRequest) (*domain.App, erro
 	runtime := req.Runtime
 	startCmd := req.StartCmd
 
-	app, err := s.repo.CreateForUser(userID, projectID, req.Name, req.GitURL, runtime, startCmd)
+	app, err := s.repo.CreateForUser(userID, orgID, projectID, req.Name, req.GitURL, runtime, startCmd)
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +515,14 @@ func (s *Service) Delete(ctx context.Context, userID, appID string) error {
 		s.logStreams.UnwatchApp(appID)
 	}
 	s.recordAudit(ctx, userID, "app.delete", "app", appID, nil)
-	return s.repo.Delete(appID)
+	if err := s.repo.Delete(appID); err != nil {
+		return err
+	}
+	// The row is gone, so the work directory and logs are unreachable; remove
+	// them instead of leaving the next app to inherit stale files.
+	_ = os.RemoveAll(filepath.Join(s.dataDir, "apps", appID))
+	_ = os.RemoveAll(filepath.Join(s.dataDir, "logs", appID))
+	return nil
 }
 
 // MaxUploadBytes is the hard cap on uploaded archive size.

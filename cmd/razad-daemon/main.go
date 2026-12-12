@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -190,6 +193,7 @@ func main() {
 	appRepo := app.NewRepository(db)
 	appSvc := app.NewService(appRepo, procRunner, enc, cfg.DataDir)
 	appSvc.SetAuditor(auditSvc)
+	wsHub.SetAuthorization(authSvc, appRepo)
 	appSvc.SetPolicyGuard(policySvc)
 	appSvc.SetLogStreamer(logStreamer)
 	appHandler := app.NewHandler(appSvc)
@@ -218,7 +222,9 @@ func main() {
 	domainRepo := domains.NewRepository(db)
 	domainSvc := domains.NewService(domainRepo)
 	domainSvc.SetAuditor(auditSvc)
+	domainSvc.SetAppChecker(appRepo)
 	domainHandler := domains.NewHandler(domainSvc)
+	proxyHandler.SetDomainLookup(domainRepo)
 
 	// --- Deployments ---
 	deploymentSvc := deployments.NewService(deployments.NewAppAdapter(appRepo, appSvc))
@@ -248,7 +254,7 @@ func main() {
 		os.Exit(1)
 	}
 	if err := jobSvc.Register("certificate_check", job.CertificateCheckHandler(func() ([]job.CertExpiry, error) {
-		certs, err := sslSvc.List()
+		certs, err := sslSvc.ListAll()
 		if err != nil {
 			return nil, err
 		}
@@ -338,7 +344,8 @@ func main() {
 	}
 
 	// --- Seed admin ---
-	seedAdminIfNeeded(authSvc)
+	seedAdminIfNeeded(authSvc, cfg.DataDir)
+	grantOperators(authSvc, os.Getenv("RAZAD_OPERATOR_EMAILS"))
 
 	// --- Router ---
 	router := api.NewRouter()
@@ -764,12 +771,90 @@ func runMigrateCLI(cfg config.Config, up bool, down int, status bool) {
 	}
 }
 
-func seedAdminIfNeeded(svc *auth.Service) {
-	_, err := svc.Register("admin", "admin@razad.local", "razadadmin")
-	if err != nil {
+// seedAdminIfNeeded creates the bootstrap operator once. The password comes
+// from RAZAD_ADMIN_PASSWORD when set; otherwise a random one is written to a
+// 0600 file in the data directory and only the path is logged.
+func seedAdminIfNeeded(svc *auth.Service, dataDir string) {
+	email := "admin@razad.local"
+	password := strings.TrimSpace(os.Getenv("RAZAD_ADMIN_PASSWORD"))
+	provided := password != ""
+	created := false
+	if password == "" {
+		raw := make([]byte, 18)
+		if _, err := rand.Read(raw); err != nil {
+			slog.Error("cannot generate the bootstrap password", "error", err)
+			return
+		}
+		password = hex.EncodeToString(raw)
+	}
+
+	user, err := svc.Register("admin", email, password)
+	switch {
+	case err == nil:
+		created = true
+	case errors.Is(err, auth.ErrEmailTaken):
+		existing, lookupErr := svc.UserByEmail(email)
+		if lookupErr != nil {
+			slog.Warn("bootstrap admin exists but cannot be loaded", "error", lookupErr)
+			return
+		}
+		user = existing
+	default:
+		slog.Warn("bootstrap admin not created", "error", err)
 		return
 	}
-	slog.Info("created default admin user (admin@razad.local / razadadmin)")
+	if user == nil {
+		return
+	}
+	if err := svc.SetOperator(user.ID, true); err != nil {
+		slog.Warn("cannot mark the bootstrap admin as operator", "error", err)
+	}
+	if !created {
+		// Upgrades from 0.12 and earlier still carry the fixed password.
+		if !provided && svc.BootstrapPasswordIsDefault(email) {
+			raw := make([]byte, 18)
+			if _, err := rand.Read(raw); err != nil {
+				slog.Error("cannot rotate the bootstrap password", "error", err)
+				return
+			}
+			password = hex.EncodeToString(raw)
+			if err := svc.ResetPassword(user.ID, password); err != nil {
+				slog.Warn("cannot rotate the bootstrap password", "error", err)
+				return
+			}
+			created = true
+		} else {
+			return
+		}
+	}
+
+	path := filepath.Join(dataDir, "initial-admin-password.txt")
+	body := fmt.Sprintf("email: %s\npassword: %s\n\nChange this password after signing in; delete this file afterwards.\n", email, password)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		slog.Warn("bootstrap admin created but the password file was not written", "error", err)
+		return
+	}
+	slog.Info("bootstrap operator ready; the initial password is in a 0600 file", "email", email, "path", path)
+}
+
+// grantOperators marks additional accounts as daemon operators from a
+// comma-separated email list. The seeded admin is always an operator; other
+// accounts need this or a manual UPDATE of users.is_operator.
+func grantOperators(svc *auth.Service, list string) {
+	for _, email := range strings.Split(list, ",") {
+		email = strings.TrimSpace(email)
+		if email == "" {
+			continue
+		}
+		user, err := svc.UserByEmail(email)
+		if err != nil {
+			slog.Warn("operator email not found", "email", email)
+			continue
+		}
+		if err := svc.SetOperator(user.ID, true); err != nil {
+			slog.Warn("cannot grant operator", "email", email, "error", err)
+		}
+	}
 }
 
 func hasSuffix(path, suffix string) bool {

@@ -25,6 +25,7 @@ type env struct {
 
 func siapkan(t *testing.T) *env {
 	t.Helper()
+	t.Setenv("RAZAD_ALLOW_PRIVATE_EGRESS", "1")
 
 	db, err := sql.Open("sqlite3", t.TempDir()+"/razad-ai.db")
 	if err != nil {

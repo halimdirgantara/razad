@@ -56,9 +56,9 @@ func newDeleteTestService(t *testing.T) (*Service, *sql.DB) {
 func insertCert(t *testing.T, db *sql.DB, id, domain, status string) {
 	t.Helper()
 	if _, err := db.Exec(
-		`INSERT INTO certificates (id, domain_id, issuer, status, common_name)
-		 VALUES (?, '', 'letsencrypt', ?, ?)`,
-		id, status, domain,
+		`INSERT INTO certificates (id, organization_id, domain_id, issuer, status, common_name)
+		 VALUES (?, ?, '', 'letsencrypt', ?, ?)`,
+		id, delOrgID, status, domain,
 	); err != nil {
 		t.Fatalf("insert cert: %v", err)
 	}

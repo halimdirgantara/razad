@@ -8,13 +8,23 @@ import (
 	"github.com/razad/razad/internal/api"
 	"github.com/razad/razad/internal/audit"
 	"github.com/razad/razad/internal/auth"
+	"github.com/razad/razad/internal/requestctx"
 )
 
 // Handler exposes proxy configuration endpoints.
-type Handler struct {
-	svc    *Service
-	auditor *audit.Service
+// DomainLookup checks that a domain belongs to an organization.
+type DomainLookup interface {
+	DomainInOrg(orgID, name string) (bool, error)
 }
+
+type Handler struct {
+	svc     *Service
+	auditor *audit.Service
+	domains DomainLookup
+}
+
+// SetDomainLookup wires domain ownership checks into apply.
+func (h *Handler) SetDomainLookup(d DomainLookup) { h.domains = d }
 
 // NewHandler creates a proxy HTTP handler.
 func NewHandler(svc *Service, auditor *audit.Service) *Handler {
@@ -84,6 +94,18 @@ func (h *Handler) Apply(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
+	orgID := requestctx.OrgID(r.Context())
+	if orgID == "" {
+		api.WriteError(w, http.StatusBadRequest, "missing_org", "no active organization")
+		return
+	}
+	if h.domains != nil {
+		ok, err := h.domains.DomainInOrg(orgID, req.Domain)
+		if err != nil || !ok {
+			api.WriteError(w, http.StatusForbidden, "domain_not_owned", "the domain does not belong to this organization")
+			return
+		}
+	}
 	binding := Binding{
 		Name:         req.Name,
 		Domain:       req.Domain,
@@ -126,6 +148,18 @@ func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
+	}
+	orgID := requestctx.OrgID(r.Context())
+	if orgID == "" {
+		api.WriteError(w, http.StatusBadRequest, "missing_org", "no active organization")
+		return
+	}
+	if h.domains != nil {
+		ok, err := h.domains.DomainInOrg(orgID, req.Domain)
+		if err != nil || !ok {
+			api.WriteError(w, http.StatusForbidden, "domain_not_owned", "the domain does not belong to this organization")
+			return
+		}
 	}
 	binding := Binding{
 		Name:         req.Name,

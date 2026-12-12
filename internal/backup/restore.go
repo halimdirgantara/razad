@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,7 +63,7 @@ func (s *Service) Restore(arsip string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err := os.CopyFS(s.dataDir, os.DirFS(tmp)); err != nil {
+		if err := salinPohonAman(tmp, s.dataDir); err != nil {
 			return "", fmt.Errorf("backup: extract into data dir: %w", err)
 		}
 		return fmt.Sprintf("data dipulihkan dari %s; salinan database sebelumnya: %s", filepath.Base(sumber), filepath.Base(salinan)), nil
@@ -170,4 +171,55 @@ func ekstrak(arsip, tujuan string) error {
 			}
 		}
 	}
+}
+
+// salinPohonAman copies a tree without following symlinks in either direction.
+// os.Root confines every name to its directory, so a pre-planted symlink in the
+// live data directory cannot redirect the restore outside it.
+func salinPohonAman(sumber, tujuan string) error {
+	src, err := os.OpenRoot(sumber)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenRoot(tujuan)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+
+	return fs.WalkDir(src.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if name == "." {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("backup: refusing symlink %s in the archive", name)
+		}
+		if d.IsDir() {
+			if err := dst.Mkdir(name, 0o755); err != nil && !os.IsExist(err) {
+				return err
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("backup: refusing non-regular entry %s", name)
+		}
+		in, err := src.Open(name)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			out.Close()
+			return err
+		}
+		return out.Close()
+	})
 }

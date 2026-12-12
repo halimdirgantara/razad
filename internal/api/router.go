@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -27,6 +28,7 @@ func NewRouter() *Router {
 		middlewares: []Middleware{
 			RecoveryMiddleware,
 			RequestLogMiddleware,
+			BodyLimitMiddleware(1 << 20),
 		},
 	}
 }
@@ -105,6 +107,23 @@ func RecoveryMiddleware(next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(w, r)
 	})
+}
+
+// BodyLimitMiddleware caps JSON request bodies. Uploads have their own
+// multipart limit, and the WebSocket upgrade carries no JSON body.
+func BodyLimitMiddleware(limit int64) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/ws" || strings.HasSuffix(r.URL.Path, "/upload") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.Body != nil {
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // RequestLogMiddleware logs each HTTP request with duration.

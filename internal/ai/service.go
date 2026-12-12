@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/razad/razad/internal/audit"
 	"github.com/razad/razad/internal/crypto"
 	"github.com/razad/razad/internal/job"
+	"github.com/razad/razad/internal/safeurl"
 )
 
 var (
@@ -103,6 +105,16 @@ func NewService(repo *Repository, enc *crypto.Encrypter, apps *app.Service, jobs
 	}
 }
 
+// localHost reports whether the URL points at the loopback interface.
+func localHost(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
 // Settings returns the user's configuration, or ErrNoSettings.
 func (s *Service) Settings(userID string) (*Settings, error) {
 	row, err := s.repo.Get(userID)
@@ -128,6 +140,12 @@ func (s *Service) SaveSettings(userID string, in SaveInput) error {
 	}
 	if baseURL == "" {
 		return ErrMissingBaseURL
+	}
+	if _, err := safeurl.Validate(baseURL); err != nil {
+		// Ollama is a local runtime by design; only loopback is exempt.
+		if !(strings.EqualFold(strings.TrimSpace(in.Provider), "ollama") && localHost(baseURL)) {
+			return ErrMissingBaseURL
+		}
 	}
 	model := strings.TrimSpace(in.Model)
 	if model == "" && len(preset.Models) > 0 {

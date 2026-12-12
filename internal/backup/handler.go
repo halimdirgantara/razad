@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/razad/razad/internal/api"
+	"github.com/razad/razad/internal/auth"
 )
 
 // Handler exposes backup endpoints.
@@ -28,6 +29,10 @@ type CreateRequest struct {
 
 // List handles GET /api/v1/backups?limit=N.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsOperator(r) {
+		api.WriteError(w, http.StatusForbidden, "forbidden", "operator only")
+		return
+	}
 	if r.Method != http.MethodGet {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
 		return
@@ -48,6 +53,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 
 // Create handles POST /api/v1/backups and takes the backup synchronously.
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsOperator(r) {
+		api.WriteError(w, http.StatusForbidden, "forbidden", "operator only")
+		return
+	}
 	if r.Method != http.MethodPost {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
 		return
@@ -74,6 +83,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 // Item handles /api/v1/backups/{id} and /api/v1/backups/{id}/download.
 func (h *Handler) Item(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsOperator(r) {
+		api.WriteError(w, http.StatusForbidden, "forbidden", "operator only")
+		return
+	}
 	sisa := strings.TrimPrefix(r.URL.Path, "/api/v1/backups/")
 	id, aksi, _ := strings.Cut(sisa, "/")
 	if id == "" {

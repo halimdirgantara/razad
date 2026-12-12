@@ -17,6 +17,7 @@ func mintaAI(method, path, body string, userID string) *http.Request {
 }
 
 func TestHandlerSimpanDanChat(t *testing.T) {
+	t.Setenv("RAZAD_ALLOW_PRIVATE_EGRESS", "1")
 	srv := puraPuraProvider(t, []string{
 		`{"choices":[{"message":{"content":"Kamu punya 0 aplikasi."}}]}`,
 	}, nil)

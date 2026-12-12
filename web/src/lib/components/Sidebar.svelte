@@ -2,6 +2,7 @@
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api/client';
+	import { currentUser } from '$lib/stores/auth';
 
 	interface Props {
 		mobileOpen?: boolean;
@@ -13,10 +14,16 @@
 	// Versi dibaca dari daemon supaya label di sidebar tidak tertinggal dari
 	// build yang benar-benar berjalan.
 	let versi = $state('');
+	let isOperator = $state(false);
 
-	onMount(async () => {
-		const res = await api.get<{ version: string }>('/system/info');
-		if (res.data?.version) versi = res.data.version;
+	onMount(() => {
+		void api.get<{ version: string }>('/system/info').then((res) => {
+			if (res.data?.version) versi = res.data.version;
+		});
+		const unsubscribe = currentUser.subscribe((u) => {
+			isOperator = Boolean(u?.is_operator);
+		});
+		return unsubscribe;
 	});
 
 	const navItems = [
@@ -52,11 +59,15 @@
 		{ name: 'System', hrefs: ['/organization', '/settings'] }
 	];
 
+	// These surfaces are daemon-wide (all backups, every job, the all-app log
+	// feed), so they are hidden from members instead of failing with 403.
+	const operatorOnly = new Set(['/backups', '/jobs', '/logs']);
 	const sections = kelompok.map((k) => ({
 		name: k.name,
 		items: k.hrefs
 			.map((href) => navItems.find((i) => i.href === href))
 			.filter((i): i is (typeof navItems)[number] => Boolean(i))
+			.filter((i) => isOperator || !operatorOnly.has(i.href))
 	}));
 </script>
 

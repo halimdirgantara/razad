@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
@@ -308,6 +309,12 @@ func (o Options) Validate() error {
 	}
 	if strings.ContainsAny(o.DataDir, "\x00\n") {
 		return fmt.Errorf("install: DataDir contains invalid characters")
+	}
+	sah := regexp.MustCompile(`^[A-Za-z0-9_.@-]+$`)
+	for label, value := range map[string]string{"User": o.User, "Group": o.Group, "ServiceName": o.ServiceName} {
+		if value != "" && !sah.MatchString(value) {
+			return fmt.Errorf("install: %s contains invalid characters", label)
+		}
 	}
 	return nil
 }

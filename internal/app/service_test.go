@@ -121,7 +121,7 @@ func setupUserOnlyService(t *testing.T) *Service {
 func TestCreateApp_Success(t *testing.T) {
 	svc := setupTestService(t)
 
-	app, err := svc.Create(testUserID, CreateAppRequest{
+	app, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name:      "my-app",
 		ProjectID: testProjectID,
 		Runtime:   "node",
@@ -142,7 +142,7 @@ func TestCreateApp_Success(t *testing.T) {
 func TestCreateApp_DeniedForForeignTenant(t *testing.T) {
 	svc := setupTestService(t)
 
-	_, err := svc.Create(otherUserID, CreateAppRequest{
+	_, err := svc.Create(otherUserID, "", CreateAppRequest{
 		Name:      "my-app",
 		ProjectID: testProjectID,
 	})
@@ -154,7 +154,7 @@ func TestCreateApp_DeniedForForeignTenant(t *testing.T) {
 func TestCreateApp_BootstrapsDefaultWorkspaceForUserWithoutProject(t *testing.T) {
 	svc := setupUserOnlyService(t)
 
-	app, err := svc.Create(testUserID, CreateAppRequest{
+	app, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name:      "bootstrap-app",
 		ProjectID: "default",
 		Runtime:   "node",
@@ -181,7 +181,7 @@ func TestCreateApp_BootstrapsDefaultWorkspaceForUserWithoutProject(t *testing.T)
 func TestCreateApp_MissingName(t *testing.T) {
 	svc := setupTestService(t)
 
-	_, err := svc.Create(testUserID, CreateAppRequest{
+	_, err := svc.Create(testUserID, "", CreateAppRequest{
 		ProjectID: testProjectID,
 	})
 	if err == nil {
@@ -201,7 +201,7 @@ func TestGetApp_NotFound(t *testing.T) {
 func TestGetApp_Success(t *testing.T) {
 	svc := setupTestService(t)
 
-	created, _ := svc.Create(testUserID, CreateAppRequest{
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "find-me", ProjectID: testProjectID, Runtime: "go",
 	})
 
@@ -218,7 +218,7 @@ func TestGetApp_Success(t *testing.T) {
 func TestGetApp_DeniedForForeignTenant(t *testing.T) {
 	svc := setupTestService(t)
 
-	created, _ := svc.Create(testUserID, CreateAppRequest{
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "private", ProjectID: testProjectID, Runtime: "go",
 	})
 
@@ -244,7 +244,7 @@ func TestDeployAndStop(t *testing.T) {
 	svc := setupTestService(t)
 	ctx := context.Background()
 
-	created, _ := svc.Create(testUserID, CreateAppRequest{
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "deploy-test", ProjectID: testProjectID, Runtime: "node",
 		StartCmd: "sleep 2",
 	})
@@ -287,7 +287,7 @@ func TestDeleteApp(t *testing.T) {
 	svc := setupTestService(t)
 	ctx := context.Background()
 
-	created, _ := svc.Create(testUserID, CreateAppRequest{
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "delete-me", ProjectID: testProjectID, Runtime: "python",
 	})
 
@@ -307,7 +307,7 @@ func TestDeployStartsLogStreamingAndDeleteStopsIt(t *testing.T) {
 	svc.SetLogStreamer(recorder)
 	ctx := context.Background()
 
-	created, _ := svc.Create(testUserID, CreateAppRequest{
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "stream-me", ProjectID: testProjectID, Runtime: "node",
 		StartCmd: "sleep 2",
 	})
@@ -330,7 +330,7 @@ func TestDeployStartsLogStreamingAndDeleteStopsIt(t *testing.T) {
 func TestSetEnvVars(t *testing.T) {
 	svc := setupTestService(t)
 
-	created, _ := svc.Create(testUserID, CreateAppRequest{
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "env-test", ProjectID: testProjectID, Runtime: "node",
 	})
 
@@ -361,7 +361,7 @@ func TestSetEnvVars(t *testing.T) {
 func TestListDeployments(t *testing.T) {
 	svc := setupTestService(t)
 
-	created, _ := svc.Create(testUserID, CreateAppRequest{
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "deployments-test", ProjectID: testProjectID, Runtime: "node",
 		StartCmd: "sleep 2",
 	})
@@ -394,7 +394,7 @@ func TestDeploy_ClonesGitRepoIntoAppDir(t *testing.T) {
 		"README.md":    "fixture repo\n",
 	})
 
-	created, err := svc.Create(testUserID, CreateAppRequest{
+	created, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name:      "git-clone-test",
 		ProjectID: testProjectID,
 		GitURL:    repoDir,
@@ -421,7 +421,7 @@ func TestDeploy_FailedStartMarksDeploymentFailed(t *testing.T) {
 		"package.json": `{"name":"fixture-app","version":"1.0.0"}`,
 	})
 
-	created, err := svc.Create(testUserID, CreateAppRequest{
+	created, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name:      "git-fail-test",
 		ProjectID: testProjectID,
 		GitURL:    repoDir,
@@ -467,7 +467,7 @@ func TestDeploy_UsesRuntimeDetectionWhenStartCommandMissing(t *testing.T) {
 		"server.js":    "setTimeout(() => process.exit(0), 1500)\n",
 	})
 
-	created, err := svc.Create(testUserID, CreateAppRequest{
+	created, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name:      "git-detect-test",
 		ProjectID: testProjectID,
 		GitURL:    repoDir,
@@ -501,7 +501,7 @@ func TestDeploy_UsesRuntimeDetectionWhenStartCommandMissing(t *testing.T) {
 
 func TestDeploy_PassesConfiguredEnvVarsToProcess(t *testing.T) {
 	svc := setupTestService(t)
-	created, err := svc.Create(testUserID, CreateAppRequest{
+	created, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name:      "env-pass-test",
 		ProjectID: testProjectID,
 		StartCmd:  `test "$APP_PORT" = "4123" && sleep 2`,
@@ -524,7 +524,7 @@ func TestDeploy_PassesConfiguredEnvVarsToProcess(t *testing.T) {
 
 func TestLogsMengembalikanEkor(t *testing.T) {
 	svc := setupTestService(t)
-	created, err := svc.Create(testUserID, CreateAppRequest{
+	created, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "log-test", ProjectID: testProjectID, Runtime: "node", StartCmd: "node index.js",
 	})
 	if err != nil {
@@ -553,7 +553,7 @@ func TestLogsMengembalikanEkor(t *testing.T) {
 	}
 
 	// Aplikasi tanpa berkas log bukan error.
-	lain, _ := svc.Create(testUserID, CreateAppRequest{
+	lain, _ := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "log-kosong", ProjectID: testProjectID, Runtime: "node",
 	})
 	kosong, err := svc.Logs(testUserID, lain.ID, 10)
@@ -568,7 +568,7 @@ func TestUpdateAppChangesEditableFields(t *testing.T) {
 	svc := setupTestService(t)
 	ctx := context.Background()
 
-	created, err := svc.Create(testUserID, CreateAppRequest{
+	created, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "nama-lama", ProjectID: testProjectID, Runtime: "node", StartCmd: "npm start",
 	})
 	if err != nil {
@@ -607,7 +607,7 @@ func TestUpdateAppChangesEditableFields(t *testing.T) {
 func TestUpdateAppPartialKeepsOtherFields(t *testing.T) {
 	svc := setupTestService(t)
 	ctx := context.Background()
-	created, _ := svc.Create(testUserID, CreateAppRequest{
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "app", ProjectID: testProjectID, Runtime: "node", StartCmd: "npm start",
 	})
 
@@ -623,7 +623,7 @@ func TestUpdateAppPartialKeepsOtherFields(t *testing.T) {
 func TestUpdateAppValidatesInput(t *testing.T) {
 	svc := setupTestService(t)
 	ctx := context.Background()
-	created, _ := svc.Create(testUserID, CreateAppRequest{Name: "app", ProjectID: testProjectID, Runtime: "node"})
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{Name: "app", ProjectID: testProjectID, Runtime: "node"})
 
 	cases := []struct {
 		name string
@@ -644,7 +644,7 @@ func TestUpdateAppValidatesInput(t *testing.T) {
 func TestUpdateAppCanClearOptionalFields(t *testing.T) {
 	svc := setupTestService(t)
 	ctx := context.Background()
-	created, _ := svc.Create(testUserID, CreateAppRequest{
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{
 		Name: "app", ProjectID: testProjectID, Runtime: "node", GitURL: "", StartCmd: "npm start",
 	})
 
@@ -665,7 +665,7 @@ func TestUpdateAppCanClearOptionalFields(t *testing.T) {
 func TestUpdateAppForeignAppNotFound(t *testing.T) {
 	svc := setupTestService(t)
 	ctx := context.Background()
-	created, _ := svc.Create(testUserID, CreateAppRequest{Name: "app", ProjectID: testProjectID, Runtime: "node"})
+	created, _ := svc.Create(testUserID, "", CreateAppRequest{Name: "app", ProjectID: testProjectID, Runtime: "node"})
 
 	if _, err := svc.Update(ctx, otherUserID, created.ID, UpdateAppRequest{Name: ptr("curian")}); err != ErrNotFound {
 		t.Fatalf("foreign update err = %v, want ErrNotFound", err)
