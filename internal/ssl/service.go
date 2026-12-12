@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -18,29 +19,36 @@ import (
 	"github.com/razad/razad/internal/audit"
 )
 
+var (
+	ErrNotFound    = errors.New("ssl: certificate not found")
+	ErrForbidden   = errors.New("ssl: only an organization admin can delete certificates")
+	ErrInProgress  = errors.New("ssl: certificate is being issued or renewed")
+	ErrOrgRequired = errors.New("ssl: an active organization is required")
+)
+
 // Request describes a cert issuance/renewal request.
 type Request struct {
-	Domain    string `json:"domain"`
-	Email     string `json:"email"`
-	Webroot   string `json:"webroot"`
-	DomainID  string `json:"domain_id,omitempty"`
-	Staging   bool   `json:"staging,omitempty"`
+	Domain   string `json:"domain"`
+	Email    string `json:"email"`
+	Webroot  string `json:"webroot"`
+	DomainID string `json:"domain_id,omitempty"`
+	Staging  bool   `json:"staging,omitempty"`
 }
 
 // Certificate is the on-disk representation of an SSL certificate.
 type Certificate struct {
-	ID          string     `json:"id"`
-	DomainID    string     `json:"domain_id"`
-	Issuer      string     `json:"issuer"`
-	Status      string     `json:"status"` // pending, issuing, issued, renewing, failed, expired
-	CommonName  string     `json:"common_name"`
-	Serial      string     `json:"serial,omitempty"`
-	IssuedAt    *time.Time `json:"issued_at,omitempty"`
-	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
-	RenewedAt   *time.Time `json:"renewed_at,omitempty"`
-	LastError   string     `json:"last_error,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	ID         string     `json:"id"`
+	DomainID   string     `json:"domain_id"`
+	Issuer     string     `json:"issuer"`
+	Status     string     `json:"status"` // pending, issuing, issued, renewing, failed, expired
+	CommonName string     `json:"common_name"`
+	Serial     string     `json:"serial,omitempty"`
+	IssuedAt   *time.Time `json:"issued_at,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	RenewedAt  *time.Time `json:"renewed_at,omitempty"`
+	LastError  string     `json:"last_error,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 // Issuer abstracts certbot execution so tests can inject a fake. The
@@ -524,5 +532,64 @@ func validateDomain(host string) error {
 	if !domainRe.MatchString(host) {
 		return fmt.Errorf("domain %q is not valid", host)
 	}
+	return nil
+}
+
+// MemberIsAdmin reports whether the user administers the organization. The
+// certificates table predates organizations, so this is the ownership check
+// that keeps a member from deleting daemon-wide certificate records.
+func (r *Repository) MemberIsAdmin(orgID, userID string) (bool, error) {
+	var n int
+	err := r.db.QueryRow(
+		`SELECT COUNT(*) FROM organization_members
+		 WHERE organization_id = ? AND user_id = ? AND role = 'admin'`,
+		orgID, userID,
+	).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("ssl: member admin check: %w", err)
+	}
+	return n > 0, nil
+}
+
+// Delete removes a certificate record.
+func (s *Service) Delete(ctx context.Context, actorID, orgID, id string) error {
+	if s.repo == nil {
+		return errors.New("ssl: repository not configured")
+	}
+	if orgID == "" {
+		return ErrOrgRequired
+	}
+	admin, err := s.repo.MemberIsAdmin(orgID, actorID)
+	if err != nil {
+		return err
+	}
+	if !admin {
+		return ErrForbidden
+	}
+	cert, err := s.repo.FindByID(id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if cert.Status == "issuing" || cert.Status == "renewing" {
+		return ErrInProgress
+	}
+	if err := s.repo.Delete(id); err != nil {
+		return err
+	}
+	// Remove Razad's local copy when the domain is a plain name. certbot's own
+	// store under /etc/letsencrypt is untouched: deleting the record neither
+	// revokes the certificate nor removes it from the CA.
+	if certPath, keyPath, err := s.Paths(cert.CommonName); err == nil {
+		_ = os.Remove(certPath)
+		_ = os.Remove(keyPath)
+		_ = os.Remove(filepath.Dir(certPath))
+	}
+	s.record(ctx, actorID, "ssl.delete", "certificate", id, map[string]any{
+		"domain": cert.CommonName,
+		"status": cert.Status,
+	})
 	return nil
 }

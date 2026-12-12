@@ -2,11 +2,13 @@ package ssl
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/razad/razad/internal/api"
 	"github.com/razad/razad/internal/auth"
+	"github.com/razad/razad/internal/requestctx"
 )
 
 // Handler exposes SSL/certbot endpoints.
@@ -141,4 +143,40 @@ func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.WriteJSON(w, http.StatusOK, map[string]string{"status": status})
+}
+
+// Delete handles DELETE /api/v1/ssl/certificates/{id}. Certificates are
+// daemon-wide records, so only an admin of the caller's active organization
+// may remove one; the caller and domain are written to the audit log.
+func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use DELETE")
+		return
+	}
+	userID := requestctx.UserID(r.Context())
+	if userID == "" {
+		api.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+	orgID := requestctx.OrgID(r.Context())
+	id := extractID(r.URL.Path, "/api/v1/ssl/certificates/")
+	if id == "" {
+		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing certificate id")
+		return
+	}
+	err := h.svc.Delete(r.Context(), userID, orgID, id)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, ErrOrgRequired):
+		api.WriteError(w, http.StatusBadRequest, "missing_org", err.Error())
+	case errors.Is(err, ErrForbidden):
+		api.WriteError(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, ErrNotFound):
+		api.WriteError(w, http.StatusNotFound, "not_found", "certificate not found")
+	case errors.Is(err, ErrInProgress):
+		api.WriteError(w, http.StatusConflict, "in_progress", err.Error())
+	default:
+		api.WriteError(w, http.StatusInternalServerError, "delete_failed", "could not delete the certificate")
+	}
 }

@@ -4,6 +4,25 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.10.0 — 2026-12-12
+
+Tidak ada migrasi dan tidak ada variabel lingkungan baru.
+
+### Yang berubah
+
+- Sertifikat SSL bisa dihapus dari tab Domains → SSL, atau lewat
+  `DELETE /api/v1/ssl/certificates/{id}`.
+- Penghapusan menghapus record dan salinan lokal Razad (`<data>/live/<domain>`). Sertifikat **tidak**
+  dicabut di CA dan direktori certbot tidak disentuh.
+- Hanya admin organisasi aktif yang boleh menghapus (`403` untuk member, `400 missing_org` tanpa
+  organisasi aktif), karena tabel sertifikat belum memiliki kolom pemilik.
+- Sertifikat berstatus `issuing`/`renewing` tidak bisa dihapus (`409 in_progress`).
+- Penghapusan dicatat sebagai `ssl.delete`.
+
+### Rollback
+
+Pasang binary v0.9.0 seperti biasa. Tidak ada perubahan skema.
+
 ## v0.9.0 — 2026-12-12
 
 Tidak ada migrasi dan tidak ada variabel lingkungan baru.

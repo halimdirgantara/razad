@@ -2,6 +2,22 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.10.0] - 2026-12-12
+
+### Added
+- **Delete SSL certificate records.** `DELETE /api/v1/ssl/certificates/{id}` and a Certificates table
+  on the Domains → SSL tab showing domain, status, expiry, and a Delete button. Deleting removes the
+  record and Razad's local copy (`<data>/live/<domain>`); it does not revoke the certificate at the
+  CA and does not touch certbot's own store.
+- Deletions are audited as `ssl.delete` with the domain and the status it had.
+
+### Changed
+- Because certificates are daemon-wide records without an owner column, deletion requires an admin
+  of the caller's active organization; a plain member answers `403 forbidden`, and a request without
+  an active organization answers `400 missing_org`.
+- A certificate whose status is `issuing` or `renewing` cannot be deleted (`409 in_progress`) so a
+  running certbot run cannot write files back after the record is gone.
+
 ## [0.9.0] - 2026-12-12
 
 ### Added
@@ -231,6 +247,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.10.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.10.0
 [0.9.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.9.0
 [0.8.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.8.0
 [0.7.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.7.1

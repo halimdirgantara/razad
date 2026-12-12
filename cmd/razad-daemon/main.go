@@ -561,6 +561,8 @@ func main() {
 			sslHandler.Status(w, r)
 		case r.Method == http.MethodGet:
 			sslHandler.Get(w, r)
+		case r.Method == http.MethodDelete:
+			sslHandler.Delete(w, r)
 		default:
 			api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 		}

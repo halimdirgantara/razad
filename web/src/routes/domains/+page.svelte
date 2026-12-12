@@ -37,6 +37,21 @@
 		let proxyTls = $state(true);
 		let proxyBodyLimitMb = $state(20);
 
+		type Cert = {
+			id: string;
+			domain_id: string;
+			issuer: string;
+			status: string;
+			common_name: string;
+			expires_at?: string | null;
+			last_error?: string;
+		};
+
+		let certs = $state<Cert[]>([]);
+		let certsLoading = $state(true);
+		let certsError = $state('');
+		let deletingCertId = $state('');
+
 		let sslDomain = $state('app.example.com');
 		let sslEmail = $state('ops@example.com');
 		let sslWebroot = $state('/var/www/html');
@@ -266,6 +281,58 @@ async function loadApps() {
 			}
 		}
 
+		function tanggalCert(iso?: string | null) {
+			if (!iso) return '—';
+			const d = new Date(iso);
+			if (Number.isNaN(d.getTime())) return '—';
+			return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+		}
+
+		async function loadCerts() {
+			certsLoading = true;
+			certsError = '';
+			try {
+				const res = await fetch('/api/v1/ssl/certificates', { headers: authHeaders() });
+				if (!res.ok) {
+					certsError = `Could not load certificates (${res.status})`;
+					return;
+				}
+				certs = await res.json();
+			} catch {
+				certsError = 'Cannot reach daemon';
+			} finally {
+				certsLoading = false;
+			}
+		}
+
+		async function deleteCert(cert: Cert) {
+			if (!confirm(
+				`Delete the certificate record for ${cert.common_name}?\n\n` +
+				'This removes the record and Razad\'s local copy of the files. ' +
+				'The certificate is NOT revoked at the CA.'
+			)) return;
+			error = '';
+			success = '';
+			deletingCertId = cert.id;
+			try {
+				const res = await fetch(`/api/v1/ssl/certificates/${cert.id}`, {
+					method: 'DELETE',
+					headers: authHeaders()
+				});
+				if (res.status !== 204) {
+					const body = await res.json().catch(() => null);
+					error = body?.error?.message ?? `Delete failed (${res.status})`;
+					return;
+				}
+				certs = certs.filter((c) => c.id !== cert.id);
+				success = `Certificate record for ${cert.common_name} deleted.`;
+			} catch {
+				error = 'Failed to connect to daemon.';
+			} finally {
+				deletingCertId = '';
+			}
+		}
+
 		function applyPreset(preset: typeof quickPresets[number]) {
 			proxyName = preset.name;
 			proxyDomain = preset.domain;
@@ -279,6 +346,7 @@ async function loadApps() {
 		onMount(() => {
 			if (!sslDomain) sslDomain = proxyDomain;
 			loadApps();
+			loadCerts();
 		});
 	</script>
 
@@ -408,6 +476,58 @@ async function loadApps() {
 					<Button variant="secondary" size="md" disabled={loading} onclick={() => submitSSL('renew')}>Renew command</Button>
 				</div>
 			</Card>
+
+			<Card title="Certificates" padding="loose">
+				{#if certsError}
+					<p class="banner error">{certsError}</p>
+				{/if}
+				{#if certsLoading}
+					<p class="text-muted">Loading certificates…</p>
+				{:else if certs.length === 0}
+					<p class="text-muted">No certificate records yet. Issued certificates appear here for renewal tracking.</p>
+				{:else}
+					<div class="cert-table-wrap">
+						<table class="cert-table">
+							<thead>
+								<tr>
+									<th>Domain</th>
+									<th>Status</th>
+									<th>Expires</th>
+									<th class="right">Action</th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each certs as cert (cert.id)}
+									<tr>
+										<td>
+											<span class="cert-domain">{cert.common_name}</span>
+											{#if cert.last_error}
+												<span class="cert-error">{cert.last_error}</span>
+											{/if}
+										</td>
+										<td><span class="cert-status {cert.status}">{cert.status}</span></td>
+										<td class="text-muted">{tanggalCert(cert.expires_at)}</td>
+										<td class="right">
+											<Button
+												variant="ghost"
+												size="sm"
+												disabled={deletingCertId === cert.id || cert.status === 'issuing' || cert.status === 'renewing'}
+												onclick={() => deleteCert(cert)}
+											>
+												{deletingCertId === cert.id ? 'Deleting…' : 'Delete'}
+											</Button>
+										</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+					<p class="text-muted cert-note">
+						Deleting removes the record and Razad's local copy of the certificate files. It does not
+						revoke the certificate at the CA, and certbot's own store is untouched.
+					</p>
+				{/if}
+			</Card>
 		{/if}
 
 		<Card title="Preview" padding="loose">
@@ -452,6 +572,36 @@ async function loadApps() {
 
 <style>
 	h1 { margin: 0 0 var(--space-2); }
+	.cert-table-wrap { overflow-x: auto; }
+	.cert-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
+	.cert-table th {
+		text-align: left;
+		padding: var(--space-2);
+		font-size: var(--font-size-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		color: var(--text-muted);
+		border-bottom: 1px solid var(--border);
+	}
+	.cert-table td { padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--border); vertical-align: top; }
+	.cert-table tbody tr:last-child td { border-bottom: 0; }
+	.cert-domain { display: block; font-weight: var(--font-weight-medium); }
+	.cert-error { display: block; font-size: var(--font-size-xs); color: var(--danger); margin-top: 0.25rem; }
+	.cert-status {
+		display: inline-block;
+		padding: 0.15rem 0.5rem;
+		border-radius: 999px;
+		background: var(--surface-3);
+		color: var(--text-secondary);
+		font-size: var(--font-size-xs);
+	}
+	.cert-status.issued,
+	.cert-status.renewed { background: color-mix(in srgb, var(--success, #2ea043) 15%, transparent); color: var(--success, #2ea043); }
+	.cert-status.failed { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); }
+	.cert-status.issuing,
+	.cert-status.renewing { background: color-mix(in srgb, var(--warning, #d29922) 18%, transparent); color: var(--warning, #d29922); }
+	.cert-note { font-size: var(--font-size-xs); margin-top: var(--space-3); }
+	.right { text-align: right; }
 	.page-header {
 		display: flex;
 		justify-content: space-between;
