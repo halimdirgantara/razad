@@ -98,3 +98,7 @@ The Vite dev server proxies `/api` requests to the Go backend on `:8080`.
 ```bash
 make release
 ```
+
+The released binary reports its version with `razad-daemon -version`. Upgrade steps, new
+environment variables, and behaviour changes for each tag live in [UPGRADING.md](UPGRADING.md);
+the per-release history is in [CHANGELOG.md](CHANGELOG.md).

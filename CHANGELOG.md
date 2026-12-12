@@ -2,7 +2,9 @@
 
 All notable changes to Razad will be documented in this file.
 
-## Unreleased
+## [0.1.0] - 2026-12-12
+
+First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flags below ship as one binary.
 
 ### Added
 - Live log streaming on the app detail page, including an in-page live log panel with connection state.
@@ -24,41 +26,40 @@ All notable changes to Razad will be documented in this file.
 - `razad-daemon -restore <file>` restores a `.db` snapshot or a `.tar.gz` data archive with the daemon stopped: it runs `PRAGMA integrity_check` first and copies the current database to `razad.db.pre-restore-<stamp>` before replacing anything.
 - A `Backups` page in the panel lists archives with kind, size, time, and status, takes a backup of either kind, downloads one with the auth token attached, and deletes one.
 - A `Jobs` page in the panel: each job shows its kind, interval, state, last and next run, with run-now, pause/resume, delete, and an expandable run history. The create form only offers kinds that do not have a schedule yet, because the daemon keeps one schedule per kind.
-
 - Notification channels (`internal/notification`, migration `0006_notifications`): webhook, Slack, and Discord destinations that receive a message when a background job fails. The URL is encrypted at rest and only `scheme://host/…` is ever returned to the panel. `/api/v1/notifications` lists and creates channels, `PATCH` pauses one, `POST /api/v1/notifications/{id}/test` sends a test message, and every delivery records its HTTP status.
 - A `Notifications` page in the panel lists channels with their masked URL, subscription, last delivery status, and actions to send a test, pause, or delete one.
-
 - Disk capacity checks: `GET /api/v1/system/disk` reports the volume holding the data directory (percent used, free and total bytes, thresholds) plus the size of the database, the backups and the whole data directory. An hourly `disk_check` job reports the same numbers in the run history.
 - A `disk_warning` notification event fires when usage crosses the warn (default 80%) or critical (default 90%) threshold and when it drops back down — one message per level transition, so a full disk does not notify every hour. Thresholds are configurable with `RAZAD_DISK_WARN_PERCENT` and `RAZAD_DISK_CRIT_PERCENT`; a warn threshold above or equal to crit is rejected at startup.
 - The Backups page shows a capacity card with a usage bar, the three sizes, and a hint when the volume is nearly full.
-
 - Deployments and audit are now real pages instead of empty states: `GET /api/v1/deployments` without `app_id` returns the newest deployments across every app the caller can see (with `app_name`), and the panel lists them with status counts, a status filter, expandable logs, and a rollback action. The Audit Log page reads `/api/v1/audit/events` with action and entity filters, a row limit, and expandable metadata.
-- A rollback now actually deploys: previously it only inserted a `pending` row that nothing ever ran. The deployments adapter starts the app pipeline in the background with a 15-minute bound, using the same deployment row, so the status moves through running and success.
 - Deployment reads are scoped: listing, fetching, and rolling back a deployment from another organization answers `404` instead of leaking the history.
-- The local process runner starts each app in its own process group and signals the whole group on stop, so a restart really releases the port. Before this, the child `node` process survived, held the port, and the next deploy failed with `start verification: process not running`.
-
 - The application detail page now has a rollback action per deployment, a Remove button per environment variable, and a Live logs panel that opens with the last 200 lines already in place instead of an empty box.
 - `GET /api/v1/apps/{id}/logs?lines=200` returns the tail of the process log file for an app the caller can see, so a page opened after the process started is not blank.
+- `razad-daemon -version` prints the build version injected with `-ldflags`; a plain `go build` reports `dev`.
 
 ### Changed
 - Login is throttled: five wrong passwords for one client address and account within five minutes now answer `429` with `Retry-After`, and a successful login clears the counter. The key ignores `X-Forwarded-For`, which is spoofable.
 - The WebSocket handshake rejects cross-origin requests: same host and scheme pass (scheme read from `X-Forwarded-Proto` behind a proxy), as do non-browser clients without an `Origin` header, and `RAZAD_ALLOWED_ORIGINS` lists extra origins such as a dev panel on `http://localhost:5173`.
 - Deploy failures now emit a `deploy_failed` event to notification channels, and a channel can subscribe to several events (job failures, deploy failures).
-- The daemon binds the port before it logs `listening` or starts the scheduler. A second instance now exits `1` with `cannot listen … another razad daemon may own this port`, instead of announcing a listener it does not have and briefly running a second scheduler over the same data directory.
 - `npm run build` rewrites the tracked `web/build/.placeholder` after `vite build`, so building the panel no longer leaves a deleted file in `git status`.
 - Run history is now a proper listing: `GET /api/v1/jobs/{id}/runs` accepts `status`, `since`, `limit`, and `offset`, and answers `{runs, total, limit, offset}` so the panel can show "11–20 of 63" without a second call. The Jobs page gained status, period, and rows-per-page controls plus a Previous/Next pager; changing a filter returns to page one.
-- A backup against an unwritable directory now fails in milliseconds with `directory … is not writable` instead of holding the request for minutes, and the SQLite snapshot respects the caller's context.
-- Scheduling a second job for a kind that already has one now answers `409 job_exists` instead of failing on the database's unique index, and the panel hides such kinds from the form.
 - The panel's API client supports `PATCH` and treats an empty `204` response as success instead of throwing on `.json()`.
 - The active organization is resolved per request: `X-Org-Id` when the user is a member, otherwise the user's first organization. Before this, project and domain handlers always answered `missing_org` because nothing populated the request context.
 - Database instances store passwords and connection strings in `*_encrypted` columns; encryption and decryption happen in the service layer, so plaintext credentials no longer sit in the table.
+- Backend startup wires the observability log streamer into the app service.
+- Backend startup now also wires the AI and database handlers into the main router.
+- App deploys now clone Git sources into the app workspace, execute commands through `/bin/sh -lc`, infer runtime defaults when `start_cmd` is omitted, run build/install steps before launch, and only report success after the process stays alive past initial verification.
+
+### Fixed
+- A rollback now actually deploys: previously it only inserted a `pending` row that nothing ever ran. The deployments adapter starts the app pipeline in the background with a 15-minute bound, using the same deployment row, so the status moves through running and success.
+- The local process runner starts each app in its own process group and signals the whole group on stop, so a restart really releases the port. Before this, the child `node` process survived, held the port, and the next deploy failed with `start verification: process not running`.
+- The daemon binds the port before it logs `listening` or starts the scheduler. A second instance now exits `1` with `cannot listen … another razad daemon may own this port`, instead of announcing a listener it does not have and briefly running a second scheduler over the same data directory.
+- A backup against an unwritable directory now fails in milliseconds with `directory … is not writable` instead of holding the request for minutes, and the SQLite snapshot respects the caller's context.
+- Scheduling a second job for a kind that already has one now answers `409 job_exists` instead of failing on the database's unique index, and the panel hides such kinds from the form.
 - Rollback now only considers deployments older than the one being rolled back; the previous adapter could pick a newer successful deployment when the reference was not the latest.
 - Dashboard system health now sends the stored bearer token when calling `/api/v1/health/stats`, fixing post-login 401s in local dev and browser sessions.
 - App creation now auto-resolves or bootstraps a personal default workspace for users who do not yet belong to any organization/project, avoiding `sql: no rows in result set` / `403` failures on first app creation.
 - App detail page now connects to the backend WebSocket origin during local development so live logs work from Vite dev servers.
-- Backend startup wires the observability log streamer into the app service.
-- Backend startup now also wires the AI and database handlers into the main router.
-- App deploys now clone Git sources into the app workspace, execute commands through `/bin/sh -lc`, infer runtime defaults when `start_cmd` is omitted, run build/install steps before launch, and only report success after the process stays alive past initial verification.
 - App processes no longer die when the HTTP request that started them finishes: the local runner detaches the command from the request context. Before this, a restart logged `process started` and immediately `process exited … signal: killed`.
 - Success and error messages on the app detail page survive the refresh that follows an action.
 
@@ -67,3 +68,5 @@ All notable changes to Razad will be documented in this file.
 - `npm run check`
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
+
+[0.1.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.1.0

@@ -43,9 +43,14 @@ import (
 	"github.com/razad/razad/web"
 )
 
+// Version is injected at build time with -ldflags "-X main.Version=…"; the
+// default keeps a plain `go build` honest about being an untagged build.
+var Version = "dev"
+
 func main() {
 	// CLI sub-commands. The daemon is normally started with no args; flags
 	// here are used by the installer (`-install`) and operators (`-migrate`).
+	versionFlag := flag.Bool("version", false, "print the build version and exit")
 	installFlag := flag.Bool("install", false, "materialize systemd unit + config and exit")
 	migrateFlag := flag.Bool("migrate", false, "run pending migrations and exit")
 	migrateDownFlag := flag.Int("migrate-down", 0, "rollback N migrations and exit")
@@ -61,6 +66,11 @@ func main() {
 	installGroup := flag.String("group", "", "system group (install)")
 
 	flag.Parse()
+
+	if *versionFlag {
+		fmt.Println("razad-daemon", Version)
+		return
+	}
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -94,7 +104,7 @@ func main() {
 		Level: logLevel,
 	})))
 
-	slog.Info("starting razad daemon", "version", cfg.Version, "mode", cfg.Mode)
+	slog.Info("starting razad daemon", "build", Version, "version", cfg.Version, "mode", cfg.Mode)
 
 	db, err := database.Open(cfg.Database)
 	if err != nil {

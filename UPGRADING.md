@@ -1,0 +1,99 @@
+# Catatan Upgrade
+
+Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan database SQLite.
+Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
+(`RAZAD_AUTO_MIGRATE`, default `true`).
+
+## v0.1.0 — 2026-12-12
+
+Rilis bertag pertama. Isinya: scheduler job latar, backup/restore, kanal notifikasi,
+pemeriksaan kapasitas disk, halaman Deployments + Audit Log, halaman detail aplikasi dengan
+log langsung, penyempitan akses per organisasi, dan perbaikan siklus hidup proses aplikasi.
+
+### Langkah upgrade dari build pra-rilis
+
+1. Catat versi yang berjalan. Build pra-rilis menolak flag `-version`; itu sendiri tanda
+   bahwa binary masih sebelum rilis ini.
+2. Hentikan layanan: `sudo systemctl stop razad`.
+3. Ambil backup database sebelum menyentuh apa pun:
+
+   ```bash
+   sqlite3 /var/lib/razad/razad.db "VACUUM INTO '/var/backups/razad-pre-0.1.0.db'"
+   ```
+
+   (`VACUUM INTO` aman dipakai saat daemon berhenti; jangan menyalin file `.db` mentah
+   selagi proses masih menulis.)
+4. Bangun dan pasang binary baru — panel harus dibangun lebih dulu karena ikut tertanam:
+
+   ```bash
+   make build                     # web/build lalu build/razad-daemon
+   sudo install -m 0755 build/razad-daemon /usr/local/bin/razad-daemon
+   ```
+
+5. Migrasi `0004_jobs`, `0005_backups`, dan `0006_notifications` berjalan otomatis pada
+   start pertama. Untuk kontrol manual, lihat status dan terapkan sendiri:
+
+   ```bash
+   razad-daemon -migrate-status
+   razad-daemon -migrate
+   ```
+
+6. Nyalakan lagi dan periksa log awal:
+
+   ```bash
+   sudo systemctl start razad
+   journalctl -u razad -n 50 --no-pager
+   ```
+
+### Variabel lingkungan baru
+
+| Variabel | Default | Catatan |
+| --- | --- | --- |
+| `RAZAD_DISK_WARN_PERCENT` | `80` | Ambang peringatan kapasitas; wajib lebih kecil dari ambang kritis. |
+| `RAZAD_DISK_CRIT_PERCENT` | `90` | Ambang kritis kapasitas. |
+| `RAZAD_ALLOWED_ORIGINS` | kosong | Origin tambahan untuk WebSocket, dipisah koma, mis. `http://localhost:5173`. |
+
+`RAZAD_SECRET_KEY` (64 karakter hex) tetap wajib dan **jangan diganti** pada data yang sudah
+ada: kunci itu membuka variabel environment aplikasi, kredensial database, dan URL kanal
+notifikasi yang tersimpan.
+
+### Perubahan perilaku yang perlu diperhatikan
+
+- **Login dibatasi:** lima kata sandi salah untuk satu alamat klien + email dalam lima menit
+  dijawab `429` dengan `Retry-After`. Skrip yang menembak login berulang harus menghormati
+  header itu; restart daemon mengosongkan hitungan.
+- **WebSocket menolak origin asing:** host dan skema harus sama dengan permintaan, atau
+  origin-nya didaftarkan di `RAZAD_ALLOWED_ORIGINS`. Klien tanpa header `Origin` tetap boleh.
+- **Token di query string hanya untuk `/ws`.** Rute REST wajib memakai header
+  `Authorization: Bearer …`; `?token=` dijawab `401`.
+- **Satu jadwal per jenis job.** Membuat job kedua untuk jenis yang sama dijawab
+  `409 job_exists`, bukan error indeks database.
+- **Restore hanya lewat CLI** (`razad-daemon -restore <file>`) dan daemon harus mati.
+  Database lama disalin ke `razad.db.pre-restore-<stamp>` sebelum ditimpa.
+- **Rollback deployment benar-benar menjalankan pipeline** (batas 15 menit) memakai baris
+  deployment yang sama; baris `pending` tanpa proses adalah bug, bukan keadaan normal.
+- **Proses aplikasi dilepas dari request HTTP** yang memulainya, dan berjalan di process
+  group sendiri. Sebelumnya restart bisa mencatat `process started` lalu langsung
+  `process exited … signal: killed`, dan anak `node` sempat bertahan memegang port.
+- **Peringatan disk hanya saat level berubah**, bukan setiap jam.
+- **Backup** memakai `VACUUM INTO`, disimpan `0600`, dan tujuh arsip terbaru dipertahankan.
+
+### Verifikasi setelah upgrade
+
+```bash
+razad-daemon -version                 # razad-daemon v0.1.0
+curl -s localhost:8080/api/v1/health
+```
+
+Di panel, minimal periksa: login berhasil; Applications → detail app menampilkan ekor log
+(halaman tidak kosong walau proses sudah lama berjalan); Jobs → Run now menambah satu baris
+riwayat; Backups → ambil backup database lalu unduh; Deployments → rollback satu baris
+`success` berubah menjadi `running` lalu `success`.
+
+### Rollback ke versi sebelumnya
+
+- Binary: pasang kembali binary lama. Tabel baru tidak mengganggu binary lama, tetapi
+  jangan menjalankan job/backup dari binary lama setelah migrasi 0004–0006 diterapkan.
+- Data: hentikan daemon, lalu `razad-daemon -restore <arsip.db|arsip.tar.gz>`.
+- Migrasi turun: `razad-daemon -migrate-down 1` menghapus satu migrasi terakhir
+  (tabel `notification_channels`) — hanya lakukan bila memang membuang data tersebut.
