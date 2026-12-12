@@ -58,7 +58,10 @@ func (r *localRunner) Start(ctx context.Context, name, command string, env []str
 
 	// Execute via the shell so user-provided commands can use operators such as
 	// &&, ||, redirects, variable expansion, and quoted arguments.
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-lc", command)
+	// Sengaja tidak memakai ctx permintaan: kalau handler selesai, ctx dibatalkan
+	// dan exec.CommandContext langsung membunuh proses aplikasi. Umur proses
+	// diatur oleh Stop, bukan oleh request HTTP yang memulainya.
+	cmd := exec.CommandContext(context.Background(), "/bin/sh", "-lc", command)
 	// Grup proses sendiri: anak dari shell (node, npm, dsb) harus ikut mati saat
 	// stop, kalau tidak port tetap dipegang dan deploy berikutnya gagal start.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

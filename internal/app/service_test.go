@@ -521,3 +521,43 @@ func TestDeploy_PassesConfiguredEnvVarsToProcess(t *testing.T) {
 		t.Fatalf("expected running app after env deploy, got %s", deployed.Status)
 	}
 }
+
+func TestLogsMengembalikanEkor(t *testing.T) {
+	svc := setupTestService(t)
+	created, err := svc.Create(testUserID, CreateAppRequest{
+		Name: "log-test", ProjectID: testProjectID, Runtime: "node", StartCmd: "node index.js",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	dir := filepath.Join(svc.dataDir, "logs", created.ID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	isi := "satu\ndua\ntiga\nempat\nlima\n"
+	if err := os.WriteFile(filepath.Join(dir, "output.log"), []byte(isi), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	baris, err := svc.Logs(testUserID, created.ID, 2)
+	if err != nil {
+		t.Fatalf("logs: %v", err)
+	}
+	if len(baris) != 2 || baris[0] != "empat" || baris[1] != "lima" {
+		t.Errorf("ekor salah: %#v", baris)
+	}
+
+	if _, err := svc.Logs("user-lain", created.ID, 10); err != ErrNotFound {
+		t.Errorf("pengguna lain: dapat %v, mau ErrNotFound", err)
+	}
+
+	// Aplikasi tanpa berkas log bukan error.
+	lain, _ := svc.Create(testUserID, CreateAppRequest{
+		Name: "log-kosong", ProjectID: testProjectID, Runtime: "node",
+	})
+	kosong, err := svc.Logs(testUserID, lain.ID, 10)
+	if err != nil || len(kosong) != 0 {
+		t.Errorf("aplikasi tanpa log: %v %#v", err, kosong)
+	}
+}

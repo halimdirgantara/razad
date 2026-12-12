@@ -360,6 +360,8 @@ func main() {
 			deploymentHandler.Redeploy(w, r)
 		case strings.Count(path, "/") >= 5 && isEnvKeyPath(path) && r.Method == http.MethodDelete:
 			appHandler.EnvKey(w, r)
+		case hasSuffix(path, "/logs") && r.Method == http.MethodGet:
+			appHandler.Logs(w, r)
 		case hasSuffix(path, "/env"):
 			appHandler.Env(w, r)
 		case r.Method == http.MethodGet:

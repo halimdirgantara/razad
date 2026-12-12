@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/razad/razad/internal/api"
@@ -236,6 +237,38 @@ func (h *Handler) Deployments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	api.WriteJSON(w, http.StatusOK, deployments)
+}
+
+// Logs handles GET /api/v1/apps/{id}/logs?lines=200 and returns the tail of the
+// process log file, so a page opened after the app started is not empty.
+func (h *Handler) Logs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+		return
+	}
+	userID := auth.GetUserID(r)
+	if userID == "" {
+		api.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+	id := extractID(r.URL.Path, "/api/v1/apps/")
+	if id == "" {
+		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing app id")
+		return
+	}
+
+	baris := 200
+	if v := r.URL.Query().Get("lines"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			baris = n
+		}
+	}
+	out, err := h.svc.Logs(userID, id, baris)
+	if err != nil {
+		api.WriteError(w, http.StatusNotFound, "not_found", "app not found")
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]any{"lines": out})
 }
 
 // Env handles GET/PUT /api/v1/apps/{id}/env.

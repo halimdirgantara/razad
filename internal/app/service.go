@@ -371,6 +371,9 @@ func (s *Service) Restart(ctx context.Context, userID, appID string) (*domain.Ap
 	if err := s.proc.Restart(ctx, appID); err != nil {
 		return nil, fmt.Errorf("app: restart: %w", err)
 	}
+	if s.logStreams != nil {
+		s.logStreams.WatchApp(appID)
+	}
 	s.recordAudit(ctx, userID, "app.restart", "app", appID, map[string]any{"status": "restarting"})
 
 	startCmd := app.StartCmd
@@ -610,6 +613,35 @@ func (s *Service) GetEnvVarKeys(userID, appID string) ([]domain.AppEnvVar, error
 		return nil, ErrNotFound
 	}
 	return s.repo.ListEnvVars(appID)
+}
+
+// Logs returns the last n lines of the process log file. An app that has never
+// started simply has no file, which is an empty list rather than an error.
+func (s *Service) Logs(userID, appID string, lines int) ([]string, error) {
+	if _, err := s.repo.FindByIDForUser(userID, appID); err != nil {
+		return nil, ErrNotFound
+	}
+	if lines <= 0 || lines > 1000 {
+		lines = 200
+	}
+
+	path := filepath.Join(s.dataDir, "logs", appID, "output.log")
+	isi, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("app: read logs: %w", err)
+	}
+
+	semua := strings.Split(strings.TrimRight(string(isi), "\n"), "\n")
+	if len(semua) > lines {
+		semua = semua[len(semua)-lines:]
+	}
+	if len(semua) == 1 && semua[0] == "" {
+		return []string{}, nil
+	}
+	return semua, nil
 }
 
 // ListDeployments returns deployments for an app.

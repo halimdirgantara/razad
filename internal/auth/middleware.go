@@ -81,8 +81,12 @@ func GetUserID(r *http.Request) string {
 func extractToken(r *http.Request) string {
 	auth := r.Header.Get("Authorization")
 	if auth == "" {
-		// Fall back to query param for WebSocket connections.
-		return r.URL.Query().Get("token")
+		// Browser WebSocket tidak bisa mengirim header, jadi /ws boleh memakai
+		// ?token=. Rute REST tidak: URL dengan token gampang tercatat di log.
+		if r.URL.Path == "/ws" {
+			return r.URL.Query().Get("token")
+		}
+		return ""
 	}
 
 	if !strings.HasPrefix(auth, "Bearer ") {

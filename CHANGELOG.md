@@ -37,6 +37,9 @@ All notable changes to Razad will be documented in this file.
 - Deployment reads are scoped: listing, fetching, and rolling back a deployment from another organization answers `404` instead of leaking the history.
 - The local process runner starts each app in its own process group and signals the whole group on stop, so a restart really releases the port. Before this, the child `node` process survived, held the port, and the next deploy failed with `start verification: process not running`.
 
+- The application detail page now has a rollback action per deployment, a Remove button per environment variable, and a Live logs panel that opens with the last 200 lines already in place instead of an empty box.
+- `GET /api/v1/apps/{id}/logs?lines=200` returns the tail of the process log file for an app the caller can see, so a page opened after the process started is not blank.
+
 ### Changed
 - Login is throttled: five wrong passwords for one client address and account within five minutes now answer `429` with `Retry-After`, and a successful login clears the counter. The key ignores `X-Forwarded-For`, which is spoofable.
 - The WebSocket handshake rejects cross-origin requests: same host and scheme pass (scheme read from `X-Forwarded-Proto` behind a proxy), as do non-browser clients without an `Origin` header, and `RAZAD_ALLOWED_ORIGINS` lists extra origins such as a dev panel on `http://localhost:5173`.
@@ -56,6 +59,8 @@ All notable changes to Razad will be documented in this file.
 - Backend startup wires the observability log streamer into the app service.
 - Backend startup now also wires the AI and database handlers into the main router.
 - App deploys now clone Git sources into the app workspace, execute commands through `/bin/sh -lc`, infer runtime defaults when `start_cmd` is omitted, run build/install steps before launch, and only report success after the process stays alive past initial verification.
+- App processes no longer die when the HTTP request that started them finishes: the local runner detaches the command from the request context. Before this, a restart logged `process started` and immediately `process exited … signal: killed`.
+- Success and error messages on the app detail page survive the refresh that follows an action.
 
 ### Verified
 - `go test github.com/razad/razad/... -count=1 -short`
