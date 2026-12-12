@@ -21,8 +21,8 @@ var slugRegex = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{1,48})[a-z0-9]$`)
 
 // Service handles organization business logic.
 type Service struct {
-	repo   *Repository
-	audit  *audit.Service
+	repo  *Repository
+	audit *audit.Service
 }
 
 // NewService creates an org service.

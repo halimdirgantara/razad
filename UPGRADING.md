@@ -4,6 +4,26 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.6.0 — 2026-12-12
+
+Tidak ada migrasi baru dan tidak ada variabel lingkungan baru.
+
+### Yang berubah
+
+- Halaman **Projects** tersedia di sidebar: buat, ubah, dan hapus project, lengkap dengan jumlah app.
+  Form aplikasi kini memilih project, dan daftar aplikasi menampilkan kolom project.
+- Project yang masih berisi app tidak bisa dihapus (`409 project_not_empty`). Pindahkan atau hapus
+  app-nya dulu — ini mencegah app yatim, karena tabel `apps` mereferensikan `projects(id)` tanpa
+  cascade.
+- Akun baru otomatis mendapat workspace pribadi (`Personal Workspace` + `Default Project`) saat
+  pertama kali membuka Projects, tanpa perlu deploy app lebih dulu.
+- `GET /api/v1/projects` menyertakan `app_count`.
+
+### Rollback
+
+Pasang binary v0.5.2 seperti biasa. Project yang dibuat di v0.6.0 tetap ada di database dan tetap
+terbaca oleh v0.5.2; keduanya memakai skema yang sama.
+
 ## v0.5.2 — 2026-12-12
 
 Perbaikan kecil pada daftar sesi: dua login dalam detik yang sama bisa tampil dengan

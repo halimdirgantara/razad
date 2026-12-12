@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/razad/razad/internal/domain"
+	"github.com/razad/razad/internal/org"
 )
 
 // Repository handles app-related database operations.
@@ -119,49 +120,11 @@ func (r *Repository) firstProjectForUser(userID string) (string, error) {
 }
 
 func (r *Repository) ensurePersonalProjectForUser(userID string) (string, error) {
-	const (
-		orgName     = "Personal Workspace"
-		projectName = "Default Project"
-	)
-
-	orgID := "org-" + userID
-	projectID := "project-" + userID
-	memberID := "member-" + userID
-	slugSuffix := userID
-	if len(slugSuffix) > 12 {
-		slugSuffix = slugSuffix[:12]
-	}
-	orgSlug := "personal-" + slugSuffix
-
-	tx, err := r.db.Begin()
+	// The personal workspace is shared with the project service, which needs the
+	// organization before any app exists. Keep one implementation in org.
+	_, projectID, err := org.EnsurePersonal(r.db, userID)
 	if err != nil {
-		return "", fmt.Errorf("app: begin ensure project: %w", err)
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.Exec(
-		`INSERT OR IGNORE INTO organizations (id, name, slug, owner_user_id, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))`,
-		orgID, orgName, orgSlug, userID,
-	); err != nil {
-		return "", fmt.Errorf("app: ensure organization: %w", err)
-	}
-	if _, err := tx.Exec(
-		`INSERT OR IGNORE INTO organization_members (id, organization_id, user_id, role, created_at)
-		 VALUES (?, ?, ?, 'admin', datetime('now'))`,
-		memberID, orgID, userID,
-	); err != nil {
-		return "", fmt.Errorf("app: ensure membership: %w", err)
-	}
-	if _, err := tx.Exec(
-		`INSERT OR IGNORE INTO projects (id, organization_id, name, slug, created_at, updated_at)
-		 VALUES (?, ?, ?, 'default', datetime('now'), datetime('now'))`,
-		projectID, orgID, projectName,
-	); err != nil {
 		return "", fmt.Errorf("app: ensure project: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("app: commit ensure project: %w", err)
 	}
 	return projectID, nil
 }

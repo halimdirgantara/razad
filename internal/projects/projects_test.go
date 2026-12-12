@@ -186,3 +186,124 @@ func TestValidateNameAndSlug(t *testing.T) {
 		t.Error("spaces should fail")
 	}
 }
+
+func seedApp(t *testing.T, svc *Service, projectID, name string) {
+	t.Helper()
+	_, err := svc.repo.db.Exec(
+		`INSERT INTO apps (id, project_id, name, slug, runtime, status, created_at, updated_at)
+		 VALUES (lower(hex(randomblob(8))), ?, ?, ?, 'go', 'created', datetime('now'), datetime('now'))`,
+		projectID, name, name,
+	)
+	if err != nil {
+		t.Fatalf("seed app: %v", err)
+	}
+}
+
+func TestListIncludesAppCount(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	kosong, _ := svc.Create(ctx, testUserID, testOrgID, "Kosong", "kosong")
+	terisi, _ := svc.Create(ctx, testUserID, testOrgID, "Terisi", "terisi")
+	seedApp(t, svc, terisi.ID, "api")
+
+	out, err := svc.List(testUserID, testOrgID)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	counts := map[string]int{}
+	for _, p := range out {
+		counts[p.ID] = p.AppCount
+	}
+	if counts[kosong.ID] != 0 {
+		t.Errorf("empty project count = %d, want 0", counts[kosong.ID])
+	}
+	if counts[terisi.ID] != 1 {
+		t.Errorf("filled project count = %d, want 1", counts[terisi.ID])
+	}
+
+	got, err := svc.Get(testUserID, terisi.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.AppCount != 1 {
+		t.Errorf("Get app_count = %d, want 1", got.AppCount)
+	}
+}
+
+func TestDeleteRefusesProjectWithApps(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	p, _ := svc.Create(ctx, testUserID, testOrgID, "Produksi", "produksi")
+	seedApp(t, svc, p.ID, "web")
+
+	if err := svc.Delete(ctx, testUserID, p.ID); err != ErrNotEmpty {
+		t.Fatalf("Delete with apps = %v, want ErrNotEmpty", err)
+	}
+	if _, err := svc.Get(testUserID, p.ID); err != nil {
+		t.Fatalf("project should survive a refused delete: %v", err)
+	}
+}
+
+func TestUpdateDuplicateSlug(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	_, _ = svc.Create(ctx, testUserID, testOrgID, "Satu", "satu")
+	dua, _ := svc.Create(ctx, testUserID, testOrgID, "Dua", "dua")
+
+	slug := "satu"
+	if _, err := svc.Update(ctx, testUserID, dua.ID, nil, &slug); err != ErrAlreadyExists {
+		t.Fatalf("duplicate slug = %v, want ErrAlreadyExists", err)
+	}
+}
+
+func TestUpdateNormalizesSlug(t *testing.T) {
+	svc := newTestService(t)
+	ctx := context.Background()
+	p, _ := svc.Create(ctx, testUserID, testOrgID, "Awal", "awal")
+
+	slug := "  Baru-Slug  "
+	upd, err := svc.Update(ctx, testUserID, p.ID, nil, &slug)
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if upd.Slug != "baru-slug" {
+		t.Errorf("slug = %q, want baru-slug", upd.Slug)
+	}
+}
+
+func TestEnsureWorkspaceForNewUser(t *testing.T) {
+	svc := newTestService(t)
+	const userID = "u-baru"
+	if _, err := svc.repo.db.Exec(
+		`INSERT INTO users (id, name, email, password_hash, created_at, updated_at)
+		 VALUES (?, ?, ?, 'hash', datetime('now'), datetime('now'))`,
+		userID, "Baru", "baru@x.com",
+	); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	orgID, err := svc.EnsureWorkspace(userID)
+	if err != nil {
+		t.Fatalf("EnsureWorkspace: %v", err)
+	}
+	if orgID != "org-"+userID {
+		t.Errorf("org = %q, want org-"+userID, orgID)
+	}
+
+	out, err := svc.List(userID, orgID)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(out) != 1 || out[0].Name != "Default Project" {
+		t.Fatalf("workspace projects = %+v, want one Default Project", out)
+	}
+
+	lagi, err := svc.EnsureWorkspace(userID)
+	if err != nil || lagi != orgID {
+		t.Fatalf("EnsureWorkspace not idempotent: %q %v", lagi, err)
+	}
+	out2, _ := svc.List(userID, orgID)
+	if len(out2) != 1 {
+		t.Errorf("second call duplicated the project: %d", len(out2))
+	}
+}

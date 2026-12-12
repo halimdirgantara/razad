@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/razad/razad/internal/audit"
+	"github.com/razad/razad/internal/org"
 )
 
 var (
@@ -16,6 +17,7 @@ var (
 	ErrInvalidSlug   = errors.New("project: slug must be 2-50 characters, lowercase alphanumeric with hyphens")
 	ErrAlreadyExists = errors.New("project: slug already used in this organization")
 	ErrAccessDenied  = errors.New("project: access denied")
+	ErrNotEmpty      = errors.New("project: still has apps; move or delete them first")
 )
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,48})[a-z0-9]$`)
@@ -103,6 +105,17 @@ func (s *Service) Get(userID, id string) (*Project, error) {
 	return p, nil
 }
 
+// EnsureWorkspace makes sure the caller has a personal organization, creating
+// it on demand. Registration does not create one, and the projects page is a
+// natural first stop for a new account.
+func (s *Service) EnsureWorkspace(userID string) (string, error) {
+	orgID, _, err := org.EnsurePersonal(s.repo.db, userID)
+	if err != nil {
+		return "", fmt.Errorf("project: ensure workspace: %w", err)
+	}
+	return orgID, nil
+}
+
 // List returns all projects in an org. The user must be a member.
 func (s *Service) List(userID, orgID string) ([]Project, error) {
 	if orgID == "" {
@@ -123,15 +136,26 @@ func (s *Service) Update(ctx context.Context, userID, id string, name, slug *str
 	if err := s.authorize(userID, id); err != nil {
 		return nil, ErrAccessDenied
 	}
+	current, err := s.repo.FindByID(id)
+	if err != nil {
+		return nil, ErrNotFound
+	}
 	if name != nil {
-		if err := ValidateName(*name); err != nil {
+		trimmed := strings.TrimSpace(*name)
+		if err := ValidateName(trimmed); err != nil {
 			return nil, err
 		}
+		name = &trimmed
 	}
 	if slug != nil {
-		if err := ValidateSlug(*slug); err != nil {
+		normalized := strings.ToLower(strings.TrimSpace(*slug))
+		if err := ValidateSlug(normalized); err != nil {
 			return nil, err
 		}
+		if other, _ := s.repo.FindByOrgSlug(current.OrganizationID, normalized); other != nil && other.ID != id {
+			return nil, ErrAlreadyExists
+		}
+		slug = &normalized
 	}
 	p, err := s.repo.Update(id, name, slug)
 	if err != nil {
@@ -143,10 +167,19 @@ func (s *Service) Update(ctx context.Context, userID, id string, name, slug *str
 	return p, nil
 }
 
-// Delete removes a project.
+// Delete removes a project. A project that still holds apps is refused: the
+// apps table references projects(id) without a cascade, so deleting the row
+// would either fail at the database or orphan the apps.
 func (s *Service) Delete(ctx context.Context, userID, id string) error {
 	if err := s.authorize(userID, id); err != nil {
 		return err
+	}
+	n, err := s.repo.CountApps(id)
+	if err != nil {
+		return fmt.Errorf("project: delete: %w", err)
+	}
+	if n > 0 {
+		return ErrNotEmpty
 	}
 	if err := s.repo.Delete(id); err != nil {
 		return fmt.Errorf("project: delete: %w", err)

@@ -38,12 +38,17 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
 		return
 	}
+	userID := auth.GetUserID(r)
 	orgID := requestctx.OrgID(r.Context())
 	if orgID == "" {
-		api.WriteError(w, http.StatusBadRequest, "missing_org", "no active organization")
-		return
+		var err error
+		orgID, err = h.svc.EnsureWorkspace(userID)
+		if err != nil {
+			api.WriteError(w, http.StatusInternalServerError, "workspace_failed", "could not prepare a workspace")
+			return
+		}
 	}
-	projects, err := h.svc.List(auth.GetUserID(r), orgID)
+	projects, err := h.svc.List(userID, orgID)
 	if err != nil {
 		api.WriteError(w, http.StatusForbidden, "list_failed", err.Error())
 		return
@@ -57,17 +62,22 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
 		return
 	}
+	userID := auth.GetUserID(r)
 	orgID := requestctx.OrgID(r.Context())
 	if orgID == "" {
-		api.WriteError(w, http.StatusBadRequest, "missing_org", "no active organization")
-		return
+		var err error
+		orgID, err = h.svc.EnsureWorkspace(userID)
+		if err != nil {
+			api.WriteError(w, http.StatusInternalServerError, "workspace_failed", "could not prepare a workspace")
+			return
+		}
 	}
 	var req CreateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
-	p, err := h.svc.Create(r.Context(), auth.GetUserID(r), orgID, req.Name, req.Slug)
+	p, err := h.svc.Create(r.Context(), userID, orgID, req.Name, req.Slug)
 	if err != nil {
 		status := http.StatusBadRequest
 		code := "create_failed"
@@ -125,6 +135,9 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		switch err {
 		case ErrInvalidName, ErrInvalidSlug:
 			code = "validation_error"
+		case ErrAlreadyExists:
+			code = "already_exists"
+			status = http.StatusConflict
 		case ErrAccessDenied:
 			code = "forbidden"
 			status = http.StatusForbidden
@@ -150,7 +163,19 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.svc.Delete(r.Context(), auth.GetUserID(r), id); err != nil {
-		api.WriteError(w, http.StatusForbidden, "delete_failed", err.Error())
+		status := http.StatusForbidden
+		code := "delete_failed"
+		switch err {
+		case ErrNotEmpty:
+			code = "project_not_empty"
+			status = http.StatusConflict
+		case ErrAccessDenied:
+			code = "forbidden"
+		case ErrNotFound:
+			code = "not_found"
+			status = http.StatusNotFound
+		}
+		api.WriteError(w, status, code, err.Error())
 		return
 	}
 	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})

@@ -2,6 +2,26 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.6.0] - 2026-12-12
+
+### Added
+- **Projects page** (`/projects` and `/projects/{id}`): create, rename, re-slug, and delete projects;
+  every card shows its app count. The detail page lists the project's apps and links to each one.
+- The **New Application** form now has a project picker and accepts `?project=<id>` from the project
+  page, so an app lands in the chosen project instead of always in the personal default.
+- The applications table shows a **Project** column.
+- New accounts get a personal workspace on their first visit to Projects: the daemon creates the
+  organization, admin membership, and a `Default Project` on demand. Previously a fresh account had
+  no organization at all until it deployed an app, so the projects API answered `missing_org`.
+
+### Changed
+- `GET /api/v1/projects` and `GET /api/v1/projects/{id}` now include `app_count`.
+- Deleting a project that still holds apps is refused with `409 project_not_empty` instead of failing
+  on the foreign key or leaving orphaned apps behind.
+- Renaming a project to a slug already used in the organization returns `409 already_exists`; slugs
+  are trimmed and lowercased before validation.
+- The sidebar keeps the parent item active on nested pages (`/projects/{id}` highlights Projects).
+
 ## [0.5.2] - 2026-12-12
 
 ### Fixed
@@ -142,6 +162,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.6.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.6.0
 [0.5.2]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.2
 [0.5.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.1
 [0.5.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.5.0

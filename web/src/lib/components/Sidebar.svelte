@@ -21,6 +21,7 @@
 
 	const navItems = [
 		{ href: '/', label: 'Dashboard', icon: '◉' },
+		{ href: '/projects', label: 'Projects', icon: '▤' },
 		{ href: '/apps', label: 'Applications', icon: '⊞' },
 		{ href: '/deployments', label: 'Deployments', icon: '↻' },
 		{ href: '/domains', label: 'Domains', icon: '◈' },
@@ -43,7 +44,7 @@
 		{ name: 'Overview', hrefs: ['/'] },
 		{
 			name: 'Infrastructure',
-			hrefs: ['/apps', '/deployments', '/domains', '/databases', '/backups', '/services']
+			hrefs: ['/projects', '/apps', '/deployments', '/domains', '/databases', '/backups', '/services']
 		},
 		{ name: 'Observability', hrefs: ['/logs', '/events', '/audit'] },
 		{ name: 'Automation', hrefs: ['/jobs', '/notifications', '/ai', '/policies'] },
@@ -75,7 +76,8 @@
 							<a
 								href={item.href}
 								class="nav-link"
-								class:active={$page.url.pathname === item.href}
+								class:active={$page.url.pathname === item.href ||
+									(item.href !== '/' && $page.url.pathname.startsWith(item.href + '/'))}
 								onclick={onNavigate}
 							>
 								<span class="nav-icon">{item.icon}</span>

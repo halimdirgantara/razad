@@ -1,7 +1,12 @@
 <script lang="ts">
 	import Button from '$lib/components/Button.svelte';
 	import Card from '$lib/components/Card.svelte';
+	import { api } from '$lib/api/client';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
+	import { onMount } from 'svelte';
+
+	type Project = { id: string; name: string; slug: string; app_count: number };
 
 	let name = $state('');
 	let gitUrl = $state('');
@@ -10,7 +15,19 @@
 	let error = $state('');
 	let loading = $state(false);
 
+	let projects = $state<Project[]>([]);
+	let projectId = $state('');
+	let projectsReady = $state(false);
+
 	const runtimes = ['node', 'go', 'python', 'php', 'ruby', 'bun', ''];
+
+	onMount(async () => {
+		const res = await api.get<Project[]>('/projects');
+		projects = res.data ?? [];
+		const wanted = $page.url.searchParams.get('project');
+		projectId = wanted && projects.some((p) => p.id === wanted) ? wanted : (projects[0]?.id ?? '');
+		projectsReady = true;
+	});
 
 	async function handleSubmit() {
 		error = '';
@@ -29,6 +46,7 @@
 				},
 				body: JSON.stringify({
 					name,
+					project_id: projectId || undefined,
 					git_url: gitUrl || undefined,
 					runtime: runtime || undefined,
 					start_cmd: startCmd || undefined,
@@ -57,6 +75,22 @@
 
 <Card title="New Application">
 	<form onsubmit={(e) => { e.preventDefault(); handleSubmit(); }}>
+		<div class="field">
+			<label for="project">Project</label>
+			{#if projectsReady && projects.length > 0}
+				<select id="project" bind:value={projectId}>
+					{#each projects as p (p.id)}
+						<option value={p.id}>{p.name} ({p.slug})</option>
+					{/each}
+				</select>
+				<span class="hint">Apps are grouped under the selected project.</span>
+			{:else if projectsReady}
+				<span class="hint">No projects yet — a personal project is created automatically.</span>
+			{:else}
+				<span class="hint">Loading projects…</span>
+			{/if}
+		</div>
+
 		<div class="field">
 			<label for="name">App Name</label>
 			<input id="name" type="text" bind:value={name} placeholder="my-app" required />

@@ -8,6 +8,7 @@
 	let apps = $state<Array<Record<string, unknown>>>([]);
 	let loading = $state(true);
 	let error = $state('');
+	let projectNames = $state<Record<string, string>>({});
 
 	onMount(async () => {
 		const token = localStorage.getItem('razad_token');
@@ -22,6 +23,12 @@
 			} else {
 				apps = [];
 			}
+
+			const pr = await fetch('/api/v1/projects', { headers });
+			if (pr.ok) {
+				const list: Array<{ id: string; name: string }> = await pr.json();
+				projectNames = Object.fromEntries(list.map((p) => [p.id, p.name]));
+			}
 		} catch {
 			error = 'Could not connect to daemon.';
 		} finally {
@@ -35,6 +42,7 @@
 
 	const columns = [
 		{ key: 'name', label: 'Name' },
+		{ key: 'project_id', label: 'Project', render: (v: unknown) => projectNames[String(v)] ?? '—' },
 		{ key: 'runtime', label: 'Runtime' },
 		{ key: 'status', label: 'Status' },
 		{ key: 'updated_at', label: 'Updated' },
