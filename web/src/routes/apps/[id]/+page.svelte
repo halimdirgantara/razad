@@ -58,6 +58,13 @@
 
 	const appId = $derived($page.params.id ?? '');
 
+	function jam(iso: string) {
+		if (!iso) return '—';
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return iso.slice(11, 19);
+		return d.toLocaleTimeString('en-GB', { hour12: false });
+	}
+
 	function authHeaders(extra: Record<string, string> = {}) {
 		return {
 			Authorization: `Bearer ${localStorage.getItem('razad_token') ?? ''}`,
@@ -155,8 +162,8 @@
 
 	async function loadAppDetail() {
 		loading = true;
-		error = '';
-		success = '';
+		// Pesan aksi (flash) sengaja tidak dibersihkan di sini: pemuatan ulang
+		// setelah aksi akan menghapus konfirmasi yang baru saja ditampilkan.
 
 		try {
 			const [appRes, deploymentsRes, envRes] = await Promise.all([
@@ -181,6 +188,21 @@
 			app = (await appRes.json()) as App;
 			deployments = deploymentsRes.ok ? (((await deploymentsRes.json()) as Deployment[]) ?? []) : [];
 			envVars = envRes.ok ? (((await envRes.json()) as EnvVar[]) ?? []) : [];
+
+			// Isi awal panel log supaya tidak kosong saat halaman dibuka setelah
+			// proses sudah berjalan; WebSocket hanya membawa baris baru.
+			if (liveLogs.length === 0) {
+				const logRes = await fetch(`/api/v1/apps/${appId}/logs?lines=200`, { headers: authHeaders() });
+				if (logRes.ok) {
+					const body = (await logRes.json()) as { lines?: string[] };
+					liveLogs = (body.lines ?? []).map((message) => ({
+						app: appId,
+						message,
+						timestamp: '',
+					}));
+					scrollLiveLogsToBottom();
+				}
+			}
 			envDraft = envVars.length > 0
 				? envVars.map((item) => ({ key: item.key, value: '' }))
 				: [{ key: '', value: '' }];
@@ -216,6 +238,51 @@
 			error = 'Failed to connect to daemon.';
 		} finally {
 			actionLoading = '';
+		}
+	}
+
+	async function rollbackDeployment(deployment: Deployment) {
+		if (!confirm(`Rollback ${app?.name ?? 'app'} ke ${deployment.version}?`)) return;
+		actionLoading = deployment.id;
+		error = '';
+		success = '';
+		try {
+			const res = await fetch(`/api/v1/deployments/${deployment.id}/rollback`, {
+				method: 'POST',
+				headers: authHeaders(),
+			});
+			const body = await res.json().catch(() => null);
+			if (!res.ok) {
+				error = body?.error?.message ?? 'Rollback failed.';
+				return;
+			}
+			success = `Rollback ke ${deployment.version} dijadwalkan.`;
+			await loadAppDetail();
+		} catch {
+			error = 'Failed to connect to daemon.';
+		} finally {
+			actionLoading = '';
+		}
+	}
+
+	async function deleteEnvVar(key: string) {
+		if (!confirm(`Hapus variabel ${key}? Deploy ulang agar proses tidak memakainya lagi.`)) return;
+		error = '';
+		success = '';
+		try {
+			const res = await fetch(`/api/v1/apps/${appId}/env/${encodeURIComponent(key)}`, {
+				method: 'DELETE',
+				headers: authHeaders(),
+			});
+			if (!res.ok) {
+				const body = await res.json().catch(() => null);
+				error = body?.error?.message ?? 'Delete failed.';
+				return;
+			}
+			envVars = envVars.filter((v) => v.key !== key);
+			success = `${key} dihapus.`;
+		} catch {
+			error = 'Failed to connect to daemon.';
 		}
 	}
 
@@ -368,6 +435,9 @@
 							<li>
 								<strong>{item.key}</strong>
 								<span class="text-muted">value hidden by backend</span>
+								<Button variant="ghost" size="sm" onclick={() => deleteEnvVar(item.key)}>
+									Remove
+								</Button>
 							</li>
 						{/each}
 					</ul>
@@ -405,6 +475,16 @@
 									</div>
 									<StatusBadge status={deployment.status} variant={badgeVariant(deployment.status)} />
 								</div>
+								<div class="deployment-actions">
+									<Button
+										variant="secondary"
+										size="sm"
+										disabled={deployment.status !== 'success' || actionLoading === deployment.id}
+										onclick={() => rollbackDeployment(deployment)}
+									>
+										{actionLoading === deployment.id ? 'Scheduling...' : 'Rollback'}
+									</Button>
+								</div>
 								{#if deployment.log}
 									<pre class="log">{deployment.log}</pre>
 								{/if}
@@ -439,7 +519,7 @@
 						{:else}
 							{#each liveLogs as log}
 								<div class="log-line">
-									<span class="log-time">{log.timestamp?.slice(11, 19) ?? ''}</span>
+									<span class="log-time">{jam(log.timestamp)}</span>
 									<span class="log-app mono">{log.app}</span>
 									<span class="log-msg mono">{log.message}</span>
 								</div>
@@ -573,6 +653,11 @@
 		border: 1px solid var(--border);
 		background: var(--surface-2);
 	}
+	.deployment-actions {
+		display: flex;
+		justify-content: flex-end;
+		margin-top: var(--space-2);
+	}
 	.live-card {
 		grid-column: 1 / -1;
 	}
@@ -658,7 +743,12 @@
 		.env-row {
 			grid-template-columns: 1fr;
 		}
-		.live-card {
+		.deployment-actions {
+		display: flex;
+		justify-content: flex-end;
+		margin-top: var(--space-2);
+	}
+	.live-card {
 			grid-column: auto;
 		}
 	}

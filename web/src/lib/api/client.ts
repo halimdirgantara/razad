@@ -13,7 +13,7 @@ interface ApiResponse<T> {
 async function request<T>(
 	method: string,
 	path: string,
-	body?: Record<string, unknown>
+	body?: unknown
 ): Promise<ApiResponse<T>> {
 	const headers: Record<string, string> = {
 		'Content-Type': 'application/json'
