@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -119,3 +120,16 @@ func renderUnit(name, command string, env []string, workDir string) string {
 var unitNameSanitizer = regexp.MustCompile(`[^a-zA-Z0-9_.@-]+`)
 
 var _ Runner = (*systemdRunner)(nil)
+
+// PID reads the unit's MainPID from systemd.
+func (r *systemdRunner) PID(ctx context.Context, name string) (int, error) {
+	out, err := runSystemctl(ctx, "show", "-p", "MainPID", "--value", unitFileName(name))
+	if err != nil {
+		return 0, ErrNotRunning
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil || pid <= 0 {
+		return 0, ErrNotRunning
+	}
+	return pid, nil
+}

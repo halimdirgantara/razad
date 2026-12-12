@@ -2,6 +2,24 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.12.0] - 2026-12-12
+
+### Added
+- **Per-app live usage.** `GET /api/v1/apps/{id}/metrics` reports CPU percent, resident memory,
+  process count, pid, and the sample time for an app's process group. The app page shows a **Live
+  usage** card and refreshes it every five seconds; a stopped app says there is no running process.
+- `process.Runner.PID`: the local runner reads the pid file (or the live `exec.Cmd`), the systemd
+  runner reads `MainPID` from `systemctl show`.
+
+### Changed
+- Usage is summed over the whole process group, not just the leader, so a `npm start` wrapper does not
+  hide the node server's CPU or memory. CPU is measured across two `/proc` samples 100 ms apart.
+- Metrics are owner-scoped like every other app route: a foreign app answers `404`, a stopped app
+  answers `available: false` with `reason: "not running"` instead of an error.
+- The dashboard no longer claims "AI monitoring coming soon" or "Log streaming coming in Phase 7".
+  The Advisor card points at the assistant and its approval step; the log card points at the app pages
+  and Logs, both of which exist.
+
 ## [0.11.0] - 2026-12-12
 
 ### Added
@@ -267,6 +285,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.12.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.12.0
 [0.11.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.11.0
 [0.10.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.10.0
 [0.9.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.9.0

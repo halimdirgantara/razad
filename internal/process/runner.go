@@ -46,6 +46,9 @@ type Runner interface {
 
 	// Status returns the current state of the named process.
 	Status(ctx context.Context, name string) (ProcessState, error)
+
+	// PID returns the main process id of a running process, or ErrNotRunning.
+	PID(ctx context.Context, name string) (int, error)
 }
 
 // Config holds process runner configuration.

@@ -32,6 +32,7 @@ import (
 	"github.com/razad/razad/internal/events"
 	"github.com/razad/razad/internal/install"
 	"github.com/razad/razad/internal/job"
+	"github.com/razad/razad/internal/metrics"
 	"github.com/razad/razad/internal/notification"
 	"github.com/razad/razad/internal/observability"
 	"github.com/razad/razad/internal/org"
@@ -192,6 +193,8 @@ func main() {
 	appSvc.SetPolicyGuard(policySvc)
 	appSvc.SetLogStreamer(logStreamer)
 	appHandler := app.NewHandler(appSvc)
+	metricsSvc := metrics.New(procRunner)
+	metricsHandler := metrics.NewHandler(metricsSvc, appSvc)
 
 	// --- Database ---
 	dbRepo := database.NewRepository(db)
@@ -424,6 +427,8 @@ func main() {
 			appHandler.EnvKey(w, r)
 		case hasSuffix(path, "/logs") && r.Method == http.MethodGet:
 			appHandler.Logs(w, r)
+		case hasSuffix(path, "/metrics") && r.Method == http.MethodGet:
+			metricsHandler.App(w, r)
 		case hasSuffix(path, "/env"):
 			appHandler.Env(w, r)
 		case r.Method == http.MethodGet:

@@ -35,6 +35,18 @@
 		value: string;
 	};
 
+	type Usage = {
+		app_id: string;
+		available: boolean;
+		reason?: string;
+		pid?: number;
+		processes: number;
+		cpu_percent: number;
+		memory_bytes: number;
+		memory_human: string;
+		sampled_at: string;
+	};
+
 	type LiveLog = {
 		app: string;
 		message: string;
@@ -46,6 +58,9 @@
 	let envVars = $state<EnvVar[]>([]);
 	let envDraft = $state<EnvVar[]>([{ key: '', value: '' }]);
 	let liveLogs = $state<LiveLog[]>([]);
+	let usage = $state<Usage | null>(null);
+	let usageError = $state('');
+	let usageTimer: ReturnType<typeof setInterval> | null = null;
 	let liveConnected = $state(false);
 	let livePaused = $state(false);
 	let liveError = $state('');
@@ -279,6 +294,7 @@
 					? 'App restart requested.'
 					: 'App stopped.';
 			await loadAppDetail();
+			void loadUsage();
 		} catch {
 			error = 'Failed to connect to daemon.';
 		} finally {
@@ -303,6 +319,7 @@
 			}
 			success = `Rollback ke ${deployment.version} dijadwalkan.`;
 			await loadAppDetail();
+			void loadUsage();
 		} catch {
 			error = 'Failed to connect to daemon.';
 		} finally {
@@ -401,10 +418,30 @@
 		}
 	}
 
+	async function loadUsage() {
+		if (!appId) return;
+		try {
+			const res = await fetch(`/api/v1/apps/${appId}/metrics`, { headers: authHeaders() });
+			if (!res.ok) {
+				usageError = `Metrics unavailable (${res.status})`;
+				return;
+			}
+			usage = await res.json();
+			usageError = '';
+		} catch {
+			usageError = 'Cannot reach daemon';
+		}
+	}
+
 	onMount(() => {
 		connectLiveLogs();
 		void loadAppDetail();
-		return () => stopLiveLogs();
+		void loadUsage();
+		usageTimer = setInterval(loadUsage, 5000);
+		return () => {
+			stopLiveLogs();
+			if (usageTimer) clearInterval(usageTimer);
+		};
 	});
 
 	onDestroy(() => {
@@ -488,6 +525,38 @@
 		{/if}
 
 		<div class="grid">
+			<Card title="Live usage" padding="loose">
+				{#if usageError}
+					<p class="text-muted">{usageError}</p>
+				{:else if !usage}
+					<p class="text-muted">Reading process usage…</p>
+				{:else if !usage.available}
+					<p class="text-muted">No running process to sample — {usage.reason ?? 'the app is stopped'}.</p>
+				{:else}
+					<div class="summary-grid">
+						<div>
+							<div class="label">CPU</div>
+							<div class="usage-value">{usage.cpu_percent.toFixed(1)}%</div>
+						</div>
+						<div>
+							<div class="label">Memory</div>
+							<div class="usage-value">{usage.memory_human}</div>
+						</div>
+						<div>
+							<div class="label">Processes</div>
+							<div class="usage-value">{usage.processes}</div>
+						</div>
+						<div>
+							<div class="label">Sampled</div>
+							<div class="mono">{jam(usage.sampled_at)}</div>
+						</div>
+					</div>
+					<p class="text-muted usage-note">
+						Summed across the app's process group, refreshed every five seconds. PID {usage.pid}.
+					</p>
+				{/if}
+			</Card>
+
 			<Card title="Summary" padding="loose">
 				<div class="summary-grid">
 					<div>
@@ -694,6 +763,15 @@
 	.edit-form .field-row .field { flex: 1; }
 	.edit-form .hint { font-size: var(--font-size-xs); color: var(--text-muted); }
 	.edit-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+	.usage-value {
+		font-size: 1.35rem;
+		font-weight: var(--font-weight-medium);
+		line-height: 1.2;
+	}
+	.usage-note {
+		font-size: var(--font-size-xs);
+		margin-top: var(--space-3);
+	}
 	.summary-grid {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -853,7 +931,16 @@
 	.text-muted { color: var(--text-muted); }
 	@media (max-width: 900px) {
 		.grid,
-		.summary-grid {
+		.usage-value {
+		font-size: 1.35rem;
+		font-weight: var(--font-weight-medium);
+		line-height: 1.2;
+	}
+	.usage-note {
+		font-size: var(--font-size-xs);
+		margin-top: var(--space-3);
+	}
+	.summary-grid {
 			grid-template-columns: 1fr;
 		}
 		.env-row {

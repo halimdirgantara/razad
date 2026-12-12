@@ -138,13 +138,18 @@
 
 		<Card title="Razad Advisor">
 			<div class="empty-hint">
-				<span class="text-muted meta">{stats ? 'System metrics available. AI monitoring coming soon.' : 'Start the daemon to enable monitoring.'}</span>
+				<span class="text-muted meta">
+					The assistant answers questions about apps, deployments, jobs, and logs with your permissions.
+					Add a provider key on the Assistant page; deploy, restart, and stop wait for your confirmation.
+				</span>
 			</div>
 		</Card>
 
 		<Card title="System Logs">
 			<div class="empty-hint">
-				<span class="text-muted meta">Log streaming coming in Phase 7.</span>
+				<span class="text-muted meta">
+					Live output is on each application page, and the newest system events are on the Logs page.
+				</span>
 			</div>
 		</Card>
 	</div>

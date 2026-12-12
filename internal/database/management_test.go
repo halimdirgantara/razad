@@ -50,6 +50,13 @@ func (f *fakeRunner) Status(ctx context.Context, name string) (process.ProcessSt
 	return f.status, nil
 }
 
+func (f *fakeRunner) PID(ctx context.Context, name string) (int, error) {
+	if f.status == process.StateRunning {
+		return os.Getpid(), nil
+	}
+	return 0, process.ErrNotRunning
+}
+
 func setupManagementTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	path := "/tmp/razad-db-mgmt-" + strings.ReplaceAll(t.Name(), "/", "_") + ".db"

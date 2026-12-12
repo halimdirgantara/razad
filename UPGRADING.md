@@ -4,6 +4,28 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.12.0 — 2026-12-12
+
+Tidak ada migrasi dan tidak ada variabel lingkungan baru.
+
+### Yang berubah
+
+- Metrik per app: `GET /api/v1/apps/{id}/metrics` mengembalikan CPU (%), memori (byte dan bentuk
+  terbaca), jumlah proses, pid, dan waktu sampel. Halaman app menampilkan kartu **Live usage** dan
+  memperbaruinya tiap lima detik.
+- Angka dijumlahkan untuk seluruh process group, bukan hanya proses pemimpin, jadi pembungkus seperti
+  `npm start` tidak menyembunyikan CPU/memori server sebenarnya.
+- App milik pengguna lain tetap `404`; app yang berhenti menjawab `available: false` dengan
+  `reason: "not running"`, bukan error.
+- Runner proses mendapat metode `PID`: runner lokal membaca file pid, runner systemd membaca
+  `MainPID` dari `systemctl show`.
+- Teks dashboard yang menyesatkan ("AI monitoring coming soon", "Log streaming coming in Phase 7")
+  diganti dengan keterangan yang sesuai dengan fitur yang sudah ada.
+
+### Rollback
+
+Pasang binary v0.11.0 seperti biasa. Tidak ada perubahan skema.
+
 ## v0.11.0 — 2026-12-12
 
 Tidak ada migrasi dan tidak ada variabel lingkungan baru.

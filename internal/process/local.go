@@ -247,3 +247,26 @@ func (r *localRunner) cleanupPID(name string) {
 
 // ensure interface compliance
 var _ Runner = (*localRunner)(nil)
+
+// PID returns the pid of the process group leader for a named app. The pid
+// file is the durable source; the in-memory tracker is preferred when this
+// daemon started the process.
+func (r *localRunner) PID(_ context.Context, name string) (int, error) {
+	if cmd, ok := r.procs[name]; ok && cmd.Process != nil {
+		if cmd.ProcessState == nil || !cmd.ProcessState.Exited() {
+			return cmd.Process.Pid, nil
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(r.pidDir, name+".pid"))
+	if err != nil {
+		return 0, ErrNotRunning
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 {
+		return 0, ErrNotRunning
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		return 0, ErrNotRunning
+	}
+	return pid, nil
+}
