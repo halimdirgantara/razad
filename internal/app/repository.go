@@ -305,6 +305,68 @@ func (r *Repository) FindByIDForUser(userID, id string) (*domain.App, error) {
 	return scanApp(row)
 }
 
+// RecentDeployment is one deployment joined with its app's name, used by the
+// global Deployments page.
+type RecentDeployment struct {
+	domain.AppDeployment
+	AppName string
+}
+
+// RecentDeploymentsForUser returns the newest deployments across every app the
+// user can see.
+func (r *Repository) RecentDeploymentsForUser(userID string, limit int) ([]RecentDeployment, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := r.db.Query(
+		`SELECT d.id, d.app_id, a.name, d.version, d.status, COALESCE(d.log, ''),
+		        d.created_at, d.updated_at
+		 FROM app_deployments d
+		 JOIN apps a ON a.id = d.app_id
+		 JOIN projects p ON p.id = a.project_id
+		 JOIN organization_members om ON om.organization_id = p.organization_id
+		 WHERE om.user_id = ?
+		 ORDER BY d.created_at DESC, d.id DESC
+		 LIMIT ?`,
+		userID, limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("app: recent deployments: %w", err)
+	}
+	defer rows.Close()
+
+	out := []RecentDeployment{}
+	for rows.Next() {
+		var d RecentDeployment
+		if err := rows.Scan(&d.ID, &d.AppID, &d.AppName, &d.Version, &d.Status, &d.Log,
+			&d.CreatedAt, &d.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("app: scan recent deployment: %w", err)
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// AppVisibleToUser reports whether the user may see an app.
+func (r *Repository) AppVisibleToUser(userID, appID string) (bool, error) {
+	var n int
+	err := r.db.QueryRow(
+		`SELECT 1
+		 FROM apps a
+		 JOIN projects p ON p.id = a.project_id
+		 JOIN organization_members om ON om.organization_id = p.organization_id
+		 WHERE a.id = ? AND om.user_id = ?`,
+		appID, userID,
+	).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("app: visible: %w", err)
+	}
+	return true, nil
+}
+
 // ListAllForUser returns all apps the user is allowed to see.
 func (r *Repository) ListAllForUser(userID string) ([]domain.App, error) {
 	rows, err := r.db.Query(

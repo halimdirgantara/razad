@@ -191,7 +191,7 @@ func main() {
 	domainHandler := domains.NewHandler(domainSvc)
 
 	// --- Deployments ---
-	deploymentSvc := deployments.NewService(deployments.NewAppAdapter(appRepo))
+	deploymentSvc := deployments.NewService(deployments.NewAppAdapter(appRepo, appSvc))
 	deploymentSvc.SetAuditor(auditSvc)
 	deploymentHandler := deployments.NewHandler(deploymentSvc)
 

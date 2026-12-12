@@ -2,6 +2,7 @@ package deployments
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -37,12 +38,24 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
 		return
 	}
-	appID := r.URL.Query().Get("app_id")
-	if appID == "" {
-		api.WriteError(w, http.StatusBadRequest, "missing_app_id", "app_id query parameter is required")
+	userID := auth.GetUserID(r)
+	if userID == "" {
+		api.WriteError(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
 		return
 	}
-	out, err := h.svc.ListForApp(appID)
+	appID := r.URL.Query().Get("app_id")
+
+	var out []DeploymentSummary
+	var err error
+	if appID == "" {
+		out, err = h.svc.ListRecent(userID)
+	} else {
+		out, err = h.svc.ListForApp(userID, appID)
+	}
+	if errors.Is(err, ErrNotFound) {
+		api.WriteError(w, http.StatusNotFound, "not_found", "app not found")
+		return
+	}
 	if err != nil {
 		api.WriteError(w, http.StatusInternalServerError, "list_failed", err.Error())
 		return
@@ -63,7 +76,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing deployment id")
 		return
 	}
-	dep, err := h.svc.Get(id)
+	dep, err := h.svc.Get(auth.GetUserID(r), id)
 	if err != nil {
 		api.WriteError(w, http.StatusNotFound, "not_found", "deployment not found")
 		return

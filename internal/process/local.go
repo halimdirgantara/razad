@@ -13,6 +13,15 @@ import (
 	"time"
 )
 
+// signalGroup mengirim sinyal ke seluruh grup proses; fallback ke pid tunggal
+// kalau grupnya tidak ada (mis. proses dibuat sebelum Setpgid dipakai).
+func signalGroup(pid int, sig syscall.Signal) error {
+	if err := syscall.Kill(-pid, sig); err != nil {
+		return syscall.Kill(pid, sig)
+	}
+	return nil
+}
+
 // localRunner manages processes by forking exec.Cmd instances and tracking
 // them via PID files. Used for development and testing where systemd is
 // not available.
@@ -50,6 +59,9 @@ func (r *localRunner) Start(ctx context.Context, name, command string, env []str
 	// Execute via the shell so user-provided commands can use operators such as
 	// &&, ||, redirects, variable expansion, and quoted arguments.
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-lc", command)
+	// Grup proses sendiri: anak dari shell (node, npm, dsb) harus ikut mati saat
+	// stop, kalau tidak port tetap dipegang dan deploy berikutnya gagal start.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Dir = workDir
 	cmd.Env = append(os.Environ(), env...)
 
@@ -102,7 +114,7 @@ func (r *localRunner) Stop(ctx context.Context, name string) error {
 			return nil
 		}
 		slog.Debug("process: sending SIGTERM", "name", name, "pid", cmd.Process.Pid)
-		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		if err := signalGroup(cmd.Process.Pid, syscall.SIGTERM); err != nil {
 			r.cleanupPID(name)
 			delete(r.procs, name)
 			return nil
@@ -117,7 +129,7 @@ func (r *localRunner) Stop(ctx context.Context, name string) error {
 			time.Sleep(50 * time.Millisecond)
 		}
 		slog.Warn("process: force killing", "name", name, "pid", cmd.Process.Pid)
-		_ = cmd.Process.Signal(syscall.SIGKILL)
+		_ = signalGroup(cmd.Process.Pid, syscall.SIGKILL)
 		for i := 0; i < 20; i++ {
 			if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
 				break
@@ -140,7 +152,7 @@ func (r *localRunner) Stop(ctx context.Context, name string) error {
 		return nil
 	}
 
-	if err := proc.Signal(syscall.SIGTERM); err != nil {
+	if err := signalGroup(pid, syscall.SIGTERM); err != nil {
 		r.cleanupPID(name)
 		return nil
 	}
@@ -151,7 +163,7 @@ func (r *localRunner) Stop(ctx context.Context, name string) error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	_ = proc.Signal(syscall.SIGKILL)
+	_ = signalGroup(pid, syscall.SIGKILL)
 	r.cleanupPID(name)
 	delete(r.procs, name)
 	return nil

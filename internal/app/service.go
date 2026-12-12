@@ -125,6 +125,17 @@ func (s *Service) ListByProject(userID, projectID string) ([]domain.App, error) 
 
 // Deploy triggers a deployment for the given app.
 func (s *Service) Deploy(ctx context.Context, userID, appID string) (*domain.App, error) {
+	return s.deploy(ctx, userID, appID, "latest", "")
+}
+
+// RollbackDeploy runs the pipeline for a deployment row that the deployments
+// module already created, so a rollback produces a real deployment instead of
+// a row that stays pending forever.
+func (s *Service) RollbackDeploy(ctx context.Context, userID, appID, deploymentID, version string) (*domain.App, error) {
+	return s.deploy(ctx, userID, appID, version, deploymentID)
+}
+
+func (s *Service) deploy(ctx context.Context, userID, appID, version, deploymentID string) (*domain.App, error) {
 	app, err := s.repo.FindByIDForUser(userID, appID)
 	if err != nil {
 		return nil, ErrNotFound
@@ -133,14 +144,23 @@ func (s *Service) Deploy(ctx context.Context, userID, appID string) (*domain.App
 	if err := s.repo.UpdateStatus(appID, "deploying"); err != nil {
 		return nil, err
 	}
-	s.recordAudit(ctx, userID, "app.deploy.start", "app", appID, map[string]any{"status": "deploying"})
+	s.recordAudit(ctx, userID, "app.deploy.start", "app", appID, map[string]any{
+		"status": "deploying", "version": version,
+	})
 
-	deployment, err := s.repo.CreateDeployment(appID, "latest")
-	if err != nil {
-		s.repo.UpdateStatus(appID, "failed")
-		return nil, err
+	var deployment *domain.AppDeployment
+	if deploymentID != "" {
+		// Baris sudah dibuat pemanggil; tandai berjalan tanpa membuat duplikat.
+		_ = s.repo.UpdateDeploymentStatus(deploymentID, "running", "Preparing deployment workspace")
+		deployment = &domain.AppDeployment{ID: deploymentID, AppID: appID, Version: version}
+	} else {
+		deployment, err = s.repo.CreateDeployment(appID, version)
+		if err != nil {
+			s.repo.UpdateStatus(appID, "failed")
+			return nil, err
+		}
+		_ = s.repo.UpdateDeploymentStatus(deployment.ID, "running", "Preparing deployment workspace")
 	}
-	_ = s.repo.UpdateDeploymentStatus(deployment.ID, "running", "Preparing deployment workspace")
 
 	workDir, err := s.prepareAppDir(appID)
 	if err != nil {
@@ -179,6 +199,14 @@ func (s *Service) Deploy(ctx context.Context, userID, appID string) (*domain.App
 	}
 	if startCommand == "" {
 		return nil, s.failDeployment(appID, deployment.ID, "start: no start command configured")
+	}
+
+	// Instance lama harus berhenti dulu: kalau tidak, port tetap dipegang dan
+	// start baru langsung mati (gejala: "start verification: process not running").
+	if err := s.proc.Stop(ctx, appID); err != nil {
+		slog.Debug("deploy: no previous process to stop", "app", appID, "error", err)
+	} else {
+		logParts = append(logParts, "Stopped previous instance")
 	}
 
 	slog.Info("deploy: starting app", "app", appID, "cmd", startCommand)

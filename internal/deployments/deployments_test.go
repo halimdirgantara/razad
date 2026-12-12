@@ -11,6 +11,22 @@ type fakeRepo struct {
 	createCalled int
 	lastVersion  string
 	lastAppID    string
+	tersembunyi  map[string]bool
+}
+
+func (f *fakeRepo) AppVisibleToUser(userID, appID string) (bool, error) {
+	return !f.tersembunyi[userID+"|"+appID], nil
+}
+
+func (f *fakeRepo) RecentDeploymentsForUser(userID string, limit int) ([]DeploymentRow, error) {
+	out := append([]DeploymentRow(nil), f.deployments...)
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (f *fakeRepo) ListDeployments(appID string) ([]DeploymentRow, error) {
@@ -60,7 +76,7 @@ func (f *fakeRepo) FindPriorSuccess(appID, beforeDeploymentID string) (*Deployme
 	return nil, nil
 }
 
-func (f *fakeRepo) TriggerRedeploy(ctx context.Context, appID, version string) (string, error) {
+func (f *fakeRepo) TriggerRedeploy(ctx context.Context, userID, appID, version string) (string, error) {
 	f.createCalled++
 	f.lastAppID = appID
 	f.lastVersion = version
@@ -76,7 +92,7 @@ func TestListForApp(t *testing.T) {
 		},
 	}
 	svc := NewService(repo)
-	out, err := svc.ListForApp("app-1")
+	out, err := svc.ListForApp("u-1", "app-1")
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -90,7 +106,7 @@ func TestGet(t *testing.T) {
 		deployments: []DeploymentRow{{ID: "d1", AppID: "app-1", Status: "success", Version: "v1"}},
 	}
 	svc := NewService(repo)
-	dep, err := svc.Get("d1")
+	dep, err := svc.Get("u-1", "d1")
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
@@ -98,7 +114,7 @@ func TestGet(t *testing.T) {
 		t.Errorf("got %s", dep.ID)
 	}
 
-	if _, err := svc.Get("missing"); err != ErrNotFound {
+	if _, err := svc.Get("u-1", "missing"); err != ErrNotFound {
 		t.Errorf("expected ErrNotFound, got %v", err)
 	}
 }
@@ -203,5 +219,50 @@ func TestToSummary(t *testing.T) {
 	s := toSummary(row)
 	if s.ID != "d1" || s.Log != "ok" {
 		t.Errorf("summary conversion wrong: %+v", s)
+	}
+}
+
+func TestAksesAppLainDitolak(t *testing.T) {
+	repo := &fakeRepo{
+		deployments: []DeploymentRow{
+			{ID: "d1", AppID: "app-1", Status: "success", Version: "v1"},
+		},
+		tersembunyi: map[string]bool{"u-lain|app-1": true},
+	}
+	svc := NewService(repo)
+
+	if _, err := svc.ListForApp("u-lain", "app-1"); err != ErrNotFound {
+		t.Errorf("ListForApp: dapat %v, mau ErrNotFound", err)
+	}
+	if _, err := svc.Get("u-lain", "d1"); err != ErrNotFound {
+		t.Errorf("Get: dapat %v, mau ErrNotFound", err)
+	}
+	if _, err := svc.RollbackTo(context.Background(), "u-lain", "d1"); err != ErrNotFound {
+		t.Errorf("RollbackTo: dapat %v, mau ErrNotFound", err)
+	}
+
+	if _, err := svc.ListForApp("u-pemilik", "app-1"); err != nil {
+		t.Errorf("pemilik harus boleh: %v", err)
+	}
+}
+
+func TestListRecent(t *testing.T) {
+	repo := &fakeRepo{
+		deployments: []DeploymentRow{
+			{ID: "d1", AppID: "app-1", AppName: "Toko", Status: "success"},
+			{ID: "d2", AppID: "app-2", AppName: "Blog", Status: "failed"},
+		},
+	}
+	svc := NewService(repo)
+
+	out, err := svc.ListRecent("u-1")
+	if err != nil {
+		t.Fatalf("ListRecent: %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("jumlah: %d", len(out))
+	}
+	if out[0].ID != "d2" || out[0].AppName != "Blog" {
+		t.Errorf("urutan/nama salah: %+v", out[0])
 	}
 }

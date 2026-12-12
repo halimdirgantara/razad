@@ -24,6 +24,7 @@ var (
 type DeploymentSummary struct {
 	ID        string `json:"id"`
 	AppID     string `json:"app_id"`
+	AppName   string `json:"app_name,omitempty"`
 	Version   string `json:"version"`
 	Status    string `json:"status"`
 	Log       string `json:"log,omitempty"`
@@ -54,7 +55,12 @@ type Repository interface {
 	FindPriorSuccess(appID, beforeDeploymentID string) (*DeploymentRow, error)
 	// TriggerRedeploy starts a new deployment using a previous version's
 	// artifact. Returns the new deployment's ID.
-	TriggerRedeploy(ctx context.Context, appID, version string) (string, error)
+	TriggerRedeploy(ctx context.Context, userID, appID, version string) (string, error)
+	// RecentDeploymentsForUser returns the newest deployments across the
+	// apps the user can see.
+	RecentDeploymentsForUser(userID string, limit int) ([]DeploymentRow, error)
+	// AppVisibleToUser reports whether the user may see an app.
+	AppVisibleToUser(userID, appID string) (bool, error)
 }
 
 // DeploymentRow is the minimal deployment shape used by the service. It is
@@ -62,6 +68,7 @@ type Repository interface {
 type DeploymentRow struct {
 	ID        string
 	AppID     string
+	AppName   string
 	Version   string
 	Status    string
 	Log       string
@@ -84,8 +91,24 @@ func (s *Service) record(ctx context.Context, actorID, action, entityType, entit
 	_ = s.auditor.Record(ctx, actorID, action, entityType, entityID, metadata)
 }
 
-// ListForApp returns the deployment history for an app.
-func (s *Service) ListForApp(appID string) ([]DeploymentSummary, error) {
+// ListRecent returns the newest deployments across every app the user sees.
+func (s *Service) ListRecent(userID string) ([]DeploymentSummary, error) {
+	rows, err := s.repo.RecentDeploymentsForUser(userID, 50)
+	if err != nil {
+		return nil, fmt.Errorf("deployment: list recent: %w", err)
+	}
+	out := make([]DeploymentSummary, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toSummary(r))
+	}
+	return out, nil
+}
+
+// ListForApp returns the deployment history for an app the user can access.
+func (s *Service) ListForApp(userID, appID string) ([]DeploymentSummary, error) {
+	if err := s.pastikanAkses(userID, appID); err != nil {
+		return nil, err
+	}
 	rows, err := s.repo.ListDeployments(appID)
 	if err != nil {
 		return nil, fmt.Errorf("deployment: list: %w", err)
@@ -97,11 +120,14 @@ func (s *Service) ListForApp(appID string) ([]DeploymentSummary, error) {
 	return out, nil
 }
 
-// Get returns a single deployment by ID.
-func (s *Service) Get(id string) (*DeploymentSummary, error) {
+// Get returns a single deployment by ID, if the user can see its app.
+func (s *Service) Get(userID, id string) (*DeploymentSummary, error) {
 	row, err := s.repo.FindDeploymentByID(id)
 	if err != nil {
 		return nil, ErrNotFound
+	}
+	if err := s.pastikanAkses(userID, row.AppID); err != nil {
+		return nil, err
 	}
 	summary := toSummary(*row)
 	return &summary, nil
@@ -115,10 +141,13 @@ func (s *Service) RollbackTo(ctx context.Context, userID, targetDeploymentID str
 	if err != nil {
 		return "", ErrNotFound
 	}
+	if err := s.pastikanAkses(userID, target.AppID); err != nil {
+		return "", err
+	}
 	if target.Status != "success" {
 		return "", fmt.Errorf("deployment: cannot roll back to a non-successful deployment (status=%s)", target.Status)
 	}
-	newID, err := s.repo.TriggerRedeploy(ctx, target.AppID, target.Version)
+	newID, err := s.repo.TriggerRedeploy(ctx, userID, target.AppID, target.Version)
 	if err != nil {
 		return "", fmt.Errorf("deployment: redeploy failed: %w", err)
 	}
@@ -138,7 +167,7 @@ func (s *Service) RollbackToPrior(ctx context.Context, userID, appID, beforeDepl
 	if prior == nil {
 		return "", ErrNoPriorBuild
 	}
-	newID, err := s.repo.TriggerRedeploy(ctx, appID, prior.Version)
+	newID, err := s.repo.TriggerRedeploy(ctx, userID, appID, prior.Version)
 	if err != nil {
 		return "", fmt.Errorf("deployment: redeploy failed: %w", err)
 	}
@@ -154,7 +183,7 @@ func (s *Service) RedeployLatest(ctx context.Context, userID, appID, version str
 	if version == "" {
 		version = "latest"
 	}
-	newID, err := s.repo.TriggerRedeploy(ctx, appID, version)
+	newID, err := s.repo.TriggerRedeploy(ctx, userID, appID, version)
 	if err != nil {
 		return "", fmt.Errorf("deployment: redeploy failed: %w", err)
 	}
@@ -164,10 +193,24 @@ func (s *Service) RedeployLatest(ctx context.Context, userID, appID, version str
 	return newID, nil
 }
 
+// pastikanAkses menolak akses ke app milik org lain tanpa membocorkan
+// keberadaannya: keduanya dijawab sebagai not found.
+func (s *Service) pastikanAkses(userID, appID string) error {
+	ok, err := s.repo.AppVisibleToUser(userID, appID)
+	if err != nil {
+		return fmt.Errorf("deployment: check access: %w", err)
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func toSummary(r DeploymentRow) DeploymentSummary {
 	return DeploymentSummary{
 		ID:        r.ID,
 		AppID:     r.AppID,
+		AppName:   r.AppName,
 		Version:   r.Version,
 		Status:    r.Status,
 		Log:       r.Log,

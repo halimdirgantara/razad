@@ -3,6 +3,8 @@ package deployments
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/razad/razad/internal/app"
 )
@@ -12,11 +14,13 @@ import (
 // without an import cycle.
 type AppAdapter struct {
 	repo *app.Repository
+	apps *app.Service
 }
 
-// NewAppAdapter wraps an app.Repository for use by deployments.Service.
-func NewAppAdapter(repo *app.Repository) *AppAdapter {
-	return &AppAdapter{repo: repo}
+// NewAppAdapter wraps an app.Repository and its service for use by
+// deployments.Service. The service is what actually runs a rollback.
+func NewAppAdapter(repo *app.Repository, apps *app.Service) *AppAdapter {
+	return &AppAdapter{repo: repo, apps: apps}
 }
 
 // ListDeployments returns the deployment log for an app.
@@ -38,6 +42,33 @@ func (a *AppAdapter) ListDeployments(appID string) ([]DeploymentRow, error) {
 		})
 	}
 	return out, nil
+}
+
+// RecentDeploymentsForUser returns the newest deployments for the user's apps.
+func (a *AppAdapter) RecentDeploymentsForUser(userID string, limit int) ([]DeploymentRow, error) {
+	deps, err := a.repo.RecentDeploymentsForUser(userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DeploymentRow, 0, len(deps))
+	for _, d := range deps {
+		out = append(out, DeploymentRow{
+			ID:        d.ID,
+			AppID:     d.AppID,
+			AppName:   d.AppName,
+			Version:   d.Version,
+			Status:    d.Status,
+			Log:       d.Log,
+			CreatedAt: d.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+			UpdatedAt: d.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		})
+	}
+	return out, nil
+}
+
+// AppVisibleToUser reports whether the user may see an app.
+func (a *AppAdapter) AppVisibleToUser(userID, appID string) (bool, error) {
+	return a.repo.AppVisibleToUser(userID, appID)
 }
 
 // FindDeploymentByID returns a single deployment by ID.
@@ -94,12 +125,22 @@ func (a *AppAdapter) FindPriorSuccess(appID, beforeDeploymentID string) (*Deploy
 	return nil, nil
 }
 
-// TriggerRedeploy creates a new deployment row with the given version. The
-// actual deploy pipeline runs asynchronously in the app service.
-func (a *AppAdapter) TriggerRedeploy(ctx context.Context, appID, version string) (string, error) {
+// TriggerRedeploy creates the deployment row and starts the real pipeline in
+// the background, so the caller can answer 202 without waiting for a build.
+func (a *AppAdapter) TriggerRedeploy(ctx context.Context, userID, appID, version string) (string, error) {
 	dep, err := a.repo.CreateDeployment(appID, version)
 	if err != nil {
 		return "", fmt.Errorf("deployment: create: %w", err)
 	}
+
+	go func() {
+		// Build berjalan tanpa permintaan HTTP asal, jadi ia butuh batas sendiri.
+		runCtx, batal := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer batal()
+		if _, err := a.apps.RollbackDeploy(runCtx, userID, appID, dep.ID, version); err != nil {
+			slog.Warn("deployment: rollback pipeline failed", "app", appID, "deployment", dep.ID, "error", err)
+		}
+	}()
+
 	return dep.ID, nil
 }

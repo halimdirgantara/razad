@@ -32,6 +32,11 @@ All notable changes to Razad will be documented in this file.
 - A `disk_warning` notification event fires when usage crosses the warn (default 80%) or critical (default 90%) threshold and when it drops back down — one message per level transition, so a full disk does not notify every hour. Thresholds are configurable with `RAZAD_DISK_WARN_PERCENT` and `RAZAD_DISK_CRIT_PERCENT`; a warn threshold above or equal to crit is rejected at startup.
 - The Backups page shows a capacity card with a usage bar, the three sizes, and a hint when the volume is nearly full.
 
+- Deployments and audit are now real pages instead of empty states: `GET /api/v1/deployments` without `app_id` returns the newest deployments across every app the caller can see (with `app_name`), and the panel lists them with status counts, a status filter, expandable logs, and a rollback action. The Audit Log page reads `/api/v1/audit/events` with action and entity filters, a row limit, and expandable metadata.
+- A rollback now actually deploys: previously it only inserted a `pending` row that nothing ever ran. The deployments adapter starts the app pipeline in the background with a 15-minute bound, using the same deployment row, so the status moves through running and success.
+- Deployment reads are scoped: listing, fetching, and rolling back a deployment from another organization answers `404` instead of leaking the history.
+- The local process runner starts each app in its own process group and signals the whole group on stop, so a restart really releases the port. Before this, the child `node` process survived, held the port, and the next deploy failed with `start verification: process not running`.
+
 ### Changed
 - Login is throttled: five wrong passwords for one client address and account within five minutes now answer `429` with `Retry-After`, and a successful login clears the counter. The key ignores `X-Forwarded-For`, which is spoofable.
 - The WebSocket handshake rejects cross-origin requests: same host and scheme pass (scheme read from `X-Forwarded-Proto` behind a proxy), as do non-browser clients without an `Origin` header, and `RAZAD_ALLOWED_ORIGINS` lists extra origins such as a dev panel on `http://localhost:5173`.
