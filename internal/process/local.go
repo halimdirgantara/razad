@@ -26,12 +26,17 @@ func signalGroup(pid int, sig syscall.Signal) error {
 // localRunner manages processes by forking exec.Cmd instances and tracking
 // them via PID files. Used for development and testing where systemd is
 // not available.
+type procEntry struct {
+	cmd  *exec.Cmd
+	done chan struct{} // closed by the Wait goroutine for this process
+}
+
 type localRunner struct {
 	dataDir string
 	pidDir  string
 	mu      sync.Mutex
-	procs   map[string]*exec.Cmd // in-memory tracker for active processes
-	done    map[string]bool      // written by Wait, read under mu
+	procs   map[string]*procEntry
+	locks   map[string]*sync.Mutex
 }
 
 func newLocalRunner(dataDir string) *localRunner {
@@ -39,8 +44,8 @@ func newLocalRunner(dataDir string) *localRunner {
 	return &localRunner{
 		dataDir: dataDir,
 		pidDir:  pidDir,
-		procs:   make(map[string]*exec.Cmd),
-		done:    make(map[string]bool),
+		procs:   make(map[string]*procEntry),
+		locks:   make(map[string]*sync.Mutex),
 	}
 }
 
@@ -64,110 +69,95 @@ func lingkunganAplikasi(workDir string, extra []string) []string {
 }
 
 func (r *localRunner) Start(ctx context.Context, name, command string, env []string, workDir string) error {
-	// Ensure PID directory exists
 	if err := os.MkdirAll(r.pidDir, 0755); err != nil {
 		return fmt.Errorf("process: create pid dir: %w", err)
 	}
 
-	// Check if already running
-	state, _ := r.Status(ctx, name)
-	if state == StateRunning {
-		return nil // already running — idempotent
-	}
+	// Serialize operations for this app. Without this, two concurrent starts
+	// both observe "stopped" and the second overwrites the first entry.
+	appMu := r.lockFor(name)
+	appMu.Lock()
+	defer appMu.Unlock()
 
+	if state, _ := r.Status(ctx, name); state == StateRunning {
+		return nil
+	}
 	if command == "" {
 		return fmt.Errorf("%w: empty command for %s", ErrStartFailed, name)
 	}
 
-	// Execute via the shell so user-provided commands can use operators such as
-	// &&, ||, redirects, variable expansion, and quoted arguments.
-	// Sengaja tidak memakai ctx permintaan: kalau handler selesai, ctx dibatalkan
-	// dan exec.CommandContext langsung membunuh proses aplikasi. Umur proses
-	// diatur oleh Stop, bukan oleh request HTTP yang memulainya.
 	cmd := exec.CommandContext(context.Background(), "/bin/sh", "-lc", command)
-	// Grup proses sendiri: anak dari shell (node, npm, dsb) harus ikut mati saat
-	// stop, kalau tidak port tetap dipegang dan deploy berikutnya gagal start.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Dir = workDir
 	cmd.Env = lingkunganAplikasi(workDir, env)
 
-	// Capture stdout/stderr to app log file
 	logDir := filepath.Join(r.dataDir, "logs", name)
 	if err := os.MkdirAll(logDir, 0755); err != nil {
 		return fmt.Errorf("process: create log dir: %w", err)
 	}
-
-	logFile := filepath.Join(logDir, "output.log")
-	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	f, err := os.OpenFile(filepath.Join(logDir, "output.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
 		return fmt.Errorf("process: open log file: %w", err)
 	}
-
 	cmd.Stdout = f
 	cmd.Stderr = f
-
-	// Start the process
 	if err := cmd.Start(); err != nil {
 		f.Close()
 		return fmt.Errorf("%w: %v", ErrStartFailed, err)
 	}
 
-	// Write PID file
 	pidFile := filepath.Join(r.pidDir, name+".pid")
 	if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("%d", cmd.Process.Pid)), 0644); err != nil {
 		slog.Warn("process: failed to write pid file", "name", name, "error", err)
 	}
 
-	// Track in memory and reap the process in the background so exited children
-	// do not linger as zombies and Status can observe ProcessState.
+	entry := &procEntry{cmd: cmd, done: make(chan struct{})}
 	r.mu.Lock()
-	r.procs[name] = cmd
-	r.done[name] = false
+	r.procs[name] = entry
 	r.mu.Unlock()
-	go func(name string, cmd *exec.Cmd, logFile *os.File) {
-		defer logFile.Close()
+	go func(entry *procEntry) {
+		defer f.Close()
 		_ = cmd.Wait()
-		r.mu.Lock()
-		r.done[name] = true
-		r.mu.Unlock()
-	}(name, cmd, f)
+		close(entry.done)
+	}(entry)
 
 	slog.Info("process started", "name", name, "pid", cmd.Process.Pid, "workDir", workDir)
 	return nil
 }
 
 func (r *localRunner) Stop(ctx context.Context, name string) error {
-	if cmd := r.tracked(name); cmd != nil {
-		if r.isDone(name) {
+	appMu := r.lockFor(name)
+	appMu.Lock()
+	defer appMu.Unlock()
+
+	if entry := r.tracked(name); entry != nil {
+		if r.finished(entry) {
 			r.cleanupPID(name)
-			r.forget(name)
+			r.forget(name, entry)
 			return nil
 		}
-		slog.Debug("process: sending SIGTERM", "name", name, "pid", cmd.Process.Pid)
-		if err := signalGroup(cmd.Process.Pid, syscall.SIGTERM); err != nil {
+		slog.Debug("process: sending SIGTERM", "name", name, "pid", entry.cmd.Process.Pid)
+		if err := signalGroup(entry.cmd.Process.Pid, syscall.SIGTERM); err != nil {
 			r.cleanupPID(name)
-			r.forget(name)
+			r.forget(name, entry)
 			return nil
 		}
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			if r.isDone(name) {
+			if r.finished(entry) {
 				r.cleanupPID(name)
-				r.forget(name)
+				r.forget(name, entry)
 				return nil
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		slog.Warn("process: force killing", "name", name, "pid", cmd.Process.Pid)
-		_ = signalGroup(cmd.Process.Pid, syscall.SIGKILL)
-		for i := 0; i < 20; i++ {
-			if r.isDone(name) {
-				break
-			}
+		slog.Warn("process: force killing", "name", name, "pid", entry.cmd.Process.Pid)
+		_ = signalGroup(entry.cmd.Process.Pid, syscall.SIGKILL)
+		for i := 0; i < 20 && !r.finished(entry); i++ {
 			time.Sleep(50 * time.Millisecond)
 		}
 		r.cleanupPID(name)
-		r.forget(name)
+		r.forget(name, entry)
 		return nil
 	}
 
@@ -175,27 +165,20 @@ func (r *localRunner) Stop(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		r.cleanupPID(name)
-		return nil
-	}
-
 	if err := signalGroup(pid, syscall.SIGTERM); err != nil {
 		r.cleanupPID(name)
 		return nil
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if err := proc.Signal(syscall.Signal(0)); err != nil {
-			break
+		if err := syscall.Kill(pid, 0); err != nil {
+			r.cleanupPID(name)
+			return nil
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	_ = signalGroup(pid, syscall.SIGKILL)
 	r.cleanupPID(name)
-	delete(r.procs, name)
 	return nil
 }
 
@@ -209,18 +192,17 @@ func (r *localRunner) Restart(ctx context.Context, name string) error {
 }
 
 func (r *localRunner) Status(ctx context.Context, name string) (ProcessState, error) {
-	// Check in-memory first
-	if cmd := r.tracked(name); cmd != nil {
-		if r.isDone(name) {
+	// Check in-memory first; completion belongs to this entry, not the name.
+	if entry := r.tracked(name); entry != nil {
+		if r.finished(entry) {
 			r.cleanupPID(name)
-			r.forget(name)
+			r.forget(name, entry)
 			return StateStopped, nil
 		}
-		// Signal 0 checks if process exists.
-		if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
+		if err := entry.cmd.Process.Signal(syscall.Signal(0)); err == nil {
 			return StateRunning, nil
 		}
-		r.forget(name)
+		r.forget(name, entry)
 		r.cleanupPID(name)
 		return StateStopped, nil
 	}
@@ -268,26 +250,37 @@ func (r *localRunner) cleanupPID(name string) {
 	os.Remove(pidFile)
 }
 
-func (r *localRunner) tracked(name string) *exec.Cmd {
+func (r *localRunner) lockFor(name string) *sync.Mutex {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	cmd := r.procs[name]
-	if cmd == nil || cmd.Process == nil {
-		return nil
+	mu := r.locks[name]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		r.locks[name] = mu
 	}
-	return cmd
+	return mu
 }
 
-func (r *localRunner) isDone(name string) bool {
+func (r *localRunner) tracked(name string) *procEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.done[name]
+	return r.procs[name]
 }
 
-func (r *localRunner) forget(name string) {
+func (r *localRunner) finished(entry *procEntry) bool {
+	select {
+	case <-entry.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *localRunner) forget(name string, entry *procEntry) {
 	r.mu.Lock()
-	delete(r.procs, name)
-	delete(r.done, name)
+	if r.procs[name] == entry {
+		delete(r.procs, name)
+	}
 	r.mu.Unlock()
 }
 
@@ -298,12 +291,12 @@ var _ Runner = (*localRunner)(nil)
 // file is the durable source; the in-memory tracker is preferred when this
 // daemon started the process.
 func (r *localRunner) PID(_ context.Context, name string) (int, error) {
-	if cmd := r.tracked(name); cmd != nil {
-		if !r.isDone(name) {
-			return cmd.Process.Pid, nil
+	if entry := r.tracked(name); entry != nil {
+		if !r.finished(entry) {
+			return entry.cmd.Process.Pid, nil
 		}
 		r.cleanupPID(name)
-		r.forget(name)
+		r.forget(name, entry)
 	}
 	raw, err := os.ReadFile(filepath.Join(r.pidDir, name+".pid"))
 	if err != nil {
