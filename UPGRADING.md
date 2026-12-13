@@ -4,6 +4,14 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.7
+
+### Fondasi appctl
+Paket `internal/appctl` menambahkan protokol socket dengan root tetap; tidak ada
+path dari daemon. Belum ada helper root, perubahan ownership, atau integrasi
+upload/deploy. C-1 masih terbuka dan `RAZAD_PROCESS_RUNNER` belum menerima nilai
+baru.
+
 ## v0.16.6
 
 ### Proxy per organisasi dan Git lokal

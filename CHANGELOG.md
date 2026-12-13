@@ -2,6 +2,18 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.7] - 2026-12-14
+
+### Added
+- **`internal/appctl` fixed-root protocol.** The future root supervisor accepts
+  only method, app ID, deployment ID, command, env, and timeout; paths are
+  derived from a root-owned config. Requests reject unknown methods, invalid
+  IDs, daemon secrets in env, and malformed payloads. A Unix socket client and
+  serial server are covered by round-trip tests.
+
+This is C1a step 1 only. The helper binary, ownership/chown operations, and app
+pipeline integration are not enabled yet; C-1 remains open.
+
 ## [0.16.6] - 2026-12-13
 
 ### Fixed
