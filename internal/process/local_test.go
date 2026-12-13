@@ -1,10 +1,10 @@
 package process
 
 import (
-	"testing"
 	"context"
 	"os"
 	"path/filepath"
+	"testing"
 	"time"
 )
 
@@ -200,4 +200,26 @@ func TestLocalRunner_ShellOperatorsWork(t *testing.T) {
 	if string(out) != "second" {
 		t.Fatalf("expected redirected output 'second', got %q", string(out))
 	}
+}
+
+func TestLocalRunner_ConcurrentOperations(t *testing.T) {
+	dir := t.TempDir()
+	r := New(Config{Runner: "local", DataDir: dir})
+	ctx := context.Background()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 20; i++ {
+			_ = r.Start(ctx, "concurrent", "sleep 1", nil, dir)
+			_, _ = r.Status(ctx, "concurrent")
+			_ = r.Stop(ctx, "concurrent")
+		}
+	}()
+	for i := 0; i < 20; i++ {
+		_, _ = r.Status(ctx, "concurrent")
+		_, _ = r.PID(ctx, "concurrent")
+	}
+	<-done
+	_ = r.Stop(ctx, "concurrent")
 }

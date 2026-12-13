@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -28,7 +29,9 @@ func signalGroup(pid int, sig syscall.Signal) error {
 type localRunner struct {
 	dataDir string
 	pidDir  string
+	mu      sync.Mutex
 	procs   map[string]*exec.Cmd // in-memory tracker for active processes
+	done    map[string]bool      // written by Wait, read under mu
 }
 
 func newLocalRunner(dataDir string) *localRunner {
@@ -37,6 +40,7 @@ func newLocalRunner(dataDir string) *localRunner {
 		dataDir: dataDir,
 		pidDir:  pidDir,
 		procs:   make(map[string]*exec.Cmd),
+		done:    make(map[string]bool),
 	}
 }
 
@@ -116,12 +120,16 @@ func (r *localRunner) Start(ctx context.Context, name, command string, env []str
 
 	// Track in memory and reap the process in the background so exited children
 	// do not linger as zombies and Status can observe ProcessState.
+	r.mu.Lock()
 	r.procs[name] = cmd
+	r.done[name] = false
+	r.mu.Unlock()
 	go func(name string, cmd *exec.Cmd, logFile *os.File) {
 		defer logFile.Close()
-		if err := cmd.Wait(); err != nil {
-			slog.Debug("process exited", "name", name, "error", err)
-		}
+		_ = cmd.Wait()
+		r.mu.Lock()
+		r.done[name] = true
+		r.mu.Unlock()
 	}(name, cmd, f)
 
 	slog.Info("process started", "name", name, "pid", cmd.Process.Pid, "workDir", workDir)
@@ -129,23 +137,23 @@ func (r *localRunner) Start(ctx context.Context, name, command string, env []str
 }
 
 func (r *localRunner) Stop(ctx context.Context, name string) error {
-	if cmd, ok := r.procs[name]; ok && cmd.Process != nil {
-		if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
+	if cmd := r.tracked(name); cmd != nil {
+		if r.isDone(name) {
 			r.cleanupPID(name)
-			delete(r.procs, name)
+			r.forget(name)
 			return nil
 		}
 		slog.Debug("process: sending SIGTERM", "name", name, "pid", cmd.Process.Pid)
 		if err := signalGroup(cmd.Process.Pid, syscall.SIGTERM); err != nil {
 			r.cleanupPID(name)
-			delete(r.procs, name)
+			r.forget(name)
 			return nil
 		}
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
+			if r.isDone(name) {
 				r.cleanupPID(name)
-				delete(r.procs, name)
+				r.forget(name)
 				return nil
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -153,13 +161,13 @@ func (r *localRunner) Stop(ctx context.Context, name string) error {
 		slog.Warn("process: force killing", "name", name, "pid", cmd.Process.Pid)
 		_ = signalGroup(cmd.Process.Pid, syscall.SIGKILL)
 		for i := 0; i < 20; i++ {
-			if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
+			if r.isDone(name) {
 				break
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
 		r.cleanupPID(name)
-		delete(r.procs, name)
+		r.forget(name)
 		return nil
 	}
 
@@ -202,21 +210,17 @@ func (r *localRunner) Restart(ctx context.Context, name string) error {
 
 func (r *localRunner) Status(ctx context.Context, name string) (ProcessState, error) {
 	// Check in-memory first
-	if cmd, ok := r.procs[name]; ok {
-		if cmd.Process == nil {
-			delete(r.procs, name)
-			return StateStopped, nil
-		}
-		if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-			delete(r.procs, name)
+	if cmd := r.tracked(name); cmd != nil {
+		if r.isDone(name) {
 			r.cleanupPID(name)
+			r.forget(name)
 			return StateStopped, nil
 		}
 		// Signal 0 checks if process exists.
 		if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
 			return StateRunning, nil
 		}
-		delete(r.procs, name)
+		r.forget(name)
 		r.cleanupPID(name)
 		return StateStopped, nil
 	}
@@ -264,6 +268,29 @@ func (r *localRunner) cleanupPID(name string) {
 	os.Remove(pidFile)
 }
 
+func (r *localRunner) tracked(name string) *exec.Cmd {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cmd := r.procs[name]
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	return cmd
+}
+
+func (r *localRunner) isDone(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.done[name]
+}
+
+func (r *localRunner) forget(name string) {
+	r.mu.Lock()
+	delete(r.procs, name)
+	delete(r.done, name)
+	r.mu.Unlock()
+}
+
 // ensure interface compliance
 var _ Runner = (*localRunner)(nil)
 
@@ -271,10 +298,12 @@ var _ Runner = (*localRunner)(nil)
 // file is the durable source; the in-memory tracker is preferred when this
 // daemon started the process.
 func (r *localRunner) PID(_ context.Context, name string) (int, error) {
-	if cmd, ok := r.procs[name]; ok && cmd.Process != nil {
-		if cmd.ProcessState == nil || !cmd.ProcessState.Exited() {
+	if cmd := r.tracked(name); cmd != nil {
+		if !r.isDone(name) {
 			return cmd.Process.Pid, nil
 		}
+		r.cleanupPID(name)
+		r.forget(name)
 	}
 	raw, err := os.ReadFile(filepath.Join(r.pidDir, name+".pid"))
 	if err != nil {
