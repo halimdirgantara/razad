@@ -68,6 +68,12 @@ func lingkunganAplikasi(workDir string, extra []string) []string {
 	return append(base, extra...)
 }
 
+// EnvironmentForApp is the allowlisted environment for app code and build
+// commands. It never inherits RAZAD_* settings from the daemon.
+func EnvironmentForApp(workDir string, extra []string) []string {
+	return lingkunganAplikasi(workDir, extra)
+}
+
 func (r *localRunner) Start(ctx context.Context, name, command string, env []string, workDir string) error {
 	if err := os.MkdirAll(r.pidDir, 0755); err != nil {
 		return fmt.Errorf("process: create pid dir: %w", err)
@@ -89,7 +95,7 @@ func (r *localRunner) Start(ctx context.Context, name, command string, env []str
 	cmd := exec.CommandContext(context.Background(), "/bin/sh", "-lc", command)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Dir = workDir
-	cmd.Env = lingkunganAplikasi(workDir, env)
+	cmd.Env = EnvironmentForApp(workDir, env)
 
 	logDir := filepath.Join(r.dataDir, "logs", name)
 	if err := os.MkdirAll(logDir, 0755); err != nil {

@@ -344,7 +344,7 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("laravel env: %v", err))
 		}
 		env = mergeEnv(env, laravelEnv)
-		if output, err := s.migrateLaravel(ctx, workDir, phpForProject(project.PhpConstraint)); err != nil {
+		if output, err := s.migrateLaravel(ctx, workDir, phpForProject(project.PhpConstraint), mergeEnv(env, toolEnv)); err != nil {
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("migrate: %v\n%s", err, output))
 		}
 		logParts = append(logParts, "Laravel env prepared and migrations applied")
@@ -488,11 +488,23 @@ func (s *Service) resolveRuntimeConfig(app *domain.App, workDir string) (runtime
 func (s *Service) runCommand(ctx context.Context, command, workDir string, env map[string]string) (string, error) {
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-lc", command)
 	cmd.Dir = workDir
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), flattenEnv(env)...)
-	}
+	// Builds and package scripts are app code. They must never inherit the
+	// daemon environment, even when the app has no env vars of its own.
+	cmd.Env = process.EnvironmentForApp(workDir, flattenEnv(env))
 	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return s.redactOutput(string(out)), err
+}
+
+// redactOutput removes the shared Git token and known daemon secrets from any
+// build/migrate output before it reaches a deployment row or notification.
+func (s *Service) redactOutput(text string) string {
+	text = redact(text, s.gitToken)
+	for _, key := range []string{"RAZAD_SECRET_KEY", "RAZAD_GIT_TOKEN", "RAZAD_ADMIN_PASSWORD"} {
+		if value := os.Getenv(key); value != "" {
+			text = redact(text, value)
+		}
+	}
+	return text
 }
 
 func (s *Service) loadDeployedEnv(appID string) (map[string]string, error) {
@@ -549,6 +561,7 @@ func (s *Service) verifyStarted(ctx context.Context, appID string) error {
 }
 
 func (s *Service) failDeployment(appID, deploymentID, message string) error {
+	message = s.redactOutput(message)
 	_ = s.repo.UpdateDeploymentStatus(deploymentID, "failed", message)
 	_ = s.repo.UpdateStatus(appID, "failed")
 

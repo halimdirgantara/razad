@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/razad/razad/internal/domain"
+	processpkg "github.com/razad/razad/internal/process"
 	runtimepkg "github.com/razad/razad/internal/runtime"
 )
 
@@ -283,7 +284,7 @@ func setEnvLine(content, key, value string) string {
 }
 
 // migrateLaravel runs pending migrations against the app's SQLite database.
-func (s *Service) migrateLaravel(ctx context.Context, workDir, php string) (string, error) {
+func (s *Service) migrateLaravel(ctx context.Context, workDir, php string, env map[string]string) (string, error) {
 	if php == "" {
 		var err error
 		php, err = exec.LookPath("php")
@@ -293,7 +294,7 @@ func (s *Service) migrateLaravel(ctx context.Context, workDir, php string) (stri
 	}
 	cmd := exec.CommandContext(ctx, php, "artisan", "migrate", "--force", "--no-interaction")
 	cmd.Dir = workDir
-	cmd.Env = os.Environ()
+	cmd.Env = processpkg.EnvironmentForApp(workDir, flattenEnv(env))
 	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return s.redactOutput(string(out)), err
 }

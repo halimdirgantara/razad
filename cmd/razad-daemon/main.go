@@ -44,6 +44,7 @@ import (
 	"github.com/razad/razad/internal/process"
 	"github.com/razad/razad/internal/projects"
 	"github.com/razad/razad/internal/proxy"
+	"github.com/razad/razad/internal/secureproc"
 	"github.com/razad/razad/internal/server"
 	"github.com/razad/razad/internal/services"
 	"github.com/razad/razad/internal/settings"
@@ -81,6 +82,9 @@ func main() {
 	installGroup := flag.String("group", "", "system group (install)")
 
 	flag.Parse()
+	if err := secureproc.NonDumpable(); err != nil {
+		slog.Warn("cannot disable process dumpability", "error", err)
+	}
 
 	if *versionFlag {
 		fmt.Println("razad-daemon", Version)
