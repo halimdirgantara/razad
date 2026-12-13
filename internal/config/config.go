@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Config is the top-level runtime configuration for the razad daemon.
@@ -110,10 +112,19 @@ func Defaults() Config {
 	}
 }
 
-// Load reads configuration from environment variables, falling back to defaults.
-// Config file support (YAML) will be added when the installer module is built.
+// Load reads the optional YAML file named by RAZAD_CONFIG, then applies
+// RAZAD_* environment overrides on top of it and the defaults.
 func Load() (Config, error) {
 	cfg := Defaults()
+	if path := strings.TrimSpace(os.Getenv("RAZAD_CONFIG")); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: read %s: %w", path, err)
+		}
+		if err := yaml.Unmarshal(raw, &cfg); err != nil {
+			return Config{}, fmt.Errorf("config: parse %s: %w", path, err)
+		}
+	}
 	cfg.applyEnvOverrides()
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err

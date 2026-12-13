@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -98,7 +100,7 @@ Wants=network-online.target
 Type=simple
 User=%s
 Group=%s
-EnvironmentFile=-%s
+Environment=RAZAD_CONFIG=%s
 ExecStart=%s
 WorkingDirectory=%s
 Restart=on-failure
@@ -213,6 +215,42 @@ func WriteUnitFile(o Options) (string, error) {
 	return path, nil
 }
 
+// WriteSudoers grants the panel exactly two privileged commands: install the
+// latest verified binary and restart the unit. Without it the panel can check
+// for updates but cannot apply them.
+func WriteSudoers(o Options) (string, error) {
+	if runtime.GOOS != "linux" {
+		return "", fmt.Errorf("install: sudoers is only supported on linux")
+	}
+	user := o.User
+	if user == "" {
+		user = "razad"
+	}
+	bin := o.BinaryPath
+	if bin == "" {
+		bin = "/usr/local/bin/razad-daemon"
+	}
+	service := o.ServiceName
+	if service == "" {
+		service = "razad"
+	}
+	path := "/etc/sudoers.d/razad-update"
+	content := fmt.Sprintf(`# Managed by the Razad installer. Allows the panel to install a verified
+# release and restart its own unit; no other command is permitted.
+%s ALL=(root) NOPASSWD: %s -update -update-no-restart
+%s ALL=(root) NOPASSWD: /usr/bin/systemctl restart %s
+`, user, bin, user, service)
+	if err := os.WriteFile(path, []byte(content), 0o440); err != nil {
+		return "", fmt.Errorf("install: write sudoers: %w", err)
+	}
+	_ = os.Chown(path, 0, 0)
+	if out, err := exec.Command("visudo", "-cf", path).CombinedOutput(); err != nil {
+		_ = os.Remove(path)
+		return "", fmt.Errorf("install: invalid sudoers (%s): %w", strings.TrimSpace(string(out)), err)
+	}
+	return path, nil
+}
+
 // WriteConfigFile writes the generated YAML config.
 func WriteConfigFile(o Options) error {
 	if o.ConfigPath == "" {
@@ -221,7 +259,21 @@ func WriteConfigFile(o Options) error {
 	if err := os.MkdirAll(filepath.Dir(o.ConfigPath), 0o755); err != nil {
 		return fmt.Errorf("install: mkdir config dir: %w", err)
 	}
-	return os.WriteFile(o.ConfigPath, []byte(ConfigYAML(o)), 0o640)
+	if err := os.WriteFile(o.ConfigPath, []byte(ConfigYAML(o)), 0o640); err != nil {
+		return err
+	}
+	// The unit runs as the service user, which must be able to read the file
+	// while it stays closed to everyone else.
+	group := o.Group
+	if group == "" {
+		group = "razad"
+	}
+	if g, err := user.LookupGroup(group); err == nil {
+		if gid, err := strconv.Atoi(g.Gid); err == nil {
+			_ = os.Chown(o.ConfigPath, 0, gid)
+		}
+	}
+	return nil
 }
 
 // ReloadSystemd runs systemctl daemon-reload. No-op if systemctl is missing.

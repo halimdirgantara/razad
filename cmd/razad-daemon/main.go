@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -47,6 +48,7 @@ import (
 	"github.com/razad/razad/internal/services"
 	"github.com/razad/razad/internal/settings"
 	"github.com/razad/razad/internal/ssl"
+	"github.com/razad/razad/internal/update"
 	websocketpkg "github.com/razad/razad/internal/websocket"
 	"github.com/razad/razad/web"
 )
@@ -64,6 +66,9 @@ func main() {
 	migrateDownFlag := flag.Int("migrate-down", 0, "rollback N migrations and exit")
 	migrateStatusFlag := flag.Bool("migrate-status", false, "print migration status and exit")
 	restoreFile := flag.String("restore", "", "restore the database or data dir from an archive and exit (stop the daemon first)")
+	updateFlag := flag.Bool("update", false, "install the latest release and restart the service (root)")
+	updateVersion := flag.String("update-version", "", "release tag to install with -update (default: latest)")
+	updateNoRestart := flag.Bool("update-no-restart", false, "with -update, do not restart the service")
 
 	installDataDir := flag.String("data-dir", "", "data directory (install)")
 	installConfig := flag.String("config", "", "config file path (install)")
@@ -77,6 +82,10 @@ func main() {
 
 	if *versionFlag {
 		fmt.Println("razad-daemon", Version)
+		return
+	}
+	if *updateFlag {
+		runUpdateCLI(*updateVersion, *updateNoRestart)
 		return
 	}
 
@@ -377,6 +386,14 @@ func main() {
 	protected.HandleFunc("/api/v1/settings/sessions", settingsHandler.Sessions)
 	protected.HandleFunc("/api/v1/settings/sessions/", settingsHandler.Session)
 	protected.HandleFunc("/api/v1/system/info", settingsHandler.System)
+	updateChecker := update.NewChecker(os.Getenv("RAZAD_UPDATE_REPO"))
+	updateHandler := &update.Handler{
+		Version:       Version,
+		Checker:       updateChecker,
+		InstalledPath: "/usr/local/bin/razad-daemon",
+		RunUpdate:     runPanelUpdate,
+	}
+	protected.HandleFunc("/api/v1/system/update", updateHandler.ServeHTTP)
 	protected.HandleFunc("/api/v1/system/services", servicesHandler.List)
 	protected.HandleFunc("/api/v1/events", eventsHandler.List)
 	protected.HandleFunc("/api/v1/policies", policiesHandler.List)
@@ -732,6 +749,11 @@ func runInstall(cfg config.Config, o installOpts) {
 		// rather than failing so the installer can still be tested on macOS.
 		fmt.Fprintf(os.Stderr, "install: write unit (non-fatal): %v\n", err)
 	}
+	if _, err := install.WriteSudoers(opts); err != nil {
+		// Non-Linux and images without sudo/visudo can still run the daemon;
+		// only the panel's one-click update is unavailable.
+		fmt.Fprintf(os.Stderr, "install: write sudoers (non-fatal): %v\n", err)
+	}
 	if err := install.ReloadSystemd(); err != nil {
 		fmt.Fprintf(os.Stderr, "install: reload systemd: %v\n", err)
 	}
@@ -860,6 +882,66 @@ func grantOperators(svc *auth.Service, list string) {
 			slog.Warn("cannot grant operator", "email", email, "error", err)
 		}
 	}
+}
+
+func serviceName() string {
+	if v := strings.TrimSpace(os.Getenv("RAZAD_SERVICE_NAME")); v != "" {
+		return v
+	}
+	return "razad"
+}
+
+// runUpdateCLI replaces the running binary with a release and restarts the
+// unit. It must run as root; data, config and the secret key are untouched.
+func runUpdateCLI(want string, noRestart bool) {
+	if os.Geteuid() != 0 {
+		log.Fatal("-update must run as root (try: sudo razad-daemon -update)")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	repo := strings.TrimSpace(os.Getenv("RAZAD_UPDATE_REPO"))
+	checker := update.NewChecker(repo)
+	tag := strings.TrimSpace(want)
+	if tag == "" {
+		rel, err := checker.Latest(ctx)
+		if err != nil {
+			log.Fatalf("checking the latest release: %v", err)
+		}
+		tag = rel.Version
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		log.Fatalf("locating the executable: %v", err)
+	}
+	ver, err := update.Install(ctx, nil, repo, tag, exe)
+	if err != nil {
+		log.Fatalf("update failed: %v", err)
+	}
+	fmt.Printf("razad-daemon updated to v%s\n", ver)
+	if noRestart {
+		fmt.Println("restart the service to use it: systemctl restart " + serviceName())
+		return
+	}
+	if err := exec.Command("systemctl", "restart", serviceName()).Run(); err != nil {
+		log.Fatalf("installed v%s but restarting failed: %v", ver, err)
+	}
+}
+
+// runPanelUpdate is the panel's only privileged path: the installer grants
+// passwordless sudo for exactly these two commands.
+func runPanelUpdate(ctx context.Context) error {
+	exe := "/usr/local/bin/razad-daemon"
+	out, err := exec.CommandContext(ctx, "sudo", "-n", exe, "-update", "-update-no-restart").CombinedOutput()
+	if err != nil {
+		slog.Error("panel update failed", "error", err, "output", strings.TrimSpace(string(out)))
+		return fmt.Errorf("update: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	slog.Info("panel update installed; restarting", "output", strings.TrimSpace(string(out)))
+	if err := exec.CommandContext(ctx, "sudo", "-n", "/usr/bin/systemctl", "restart", serviceName()).Run(); err != nil {
+		slog.Error("panel update restart failed", "error", err)
+		return fmt.Errorf("restart: %w", err)
+	}
+	return nil
 }
 
 func hasSuffix(path, suffix string) bool {

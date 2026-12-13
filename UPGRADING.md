@@ -4,6 +4,40 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.14.0 — 2026-12-13
+
+Tidak ada migrasi database.
+
+### Cara update mulai versi ini
+
+Instalasi v0.14.0 menulis `/etc/sudoers.d/razad-update`, sehingga panel bisa
+memperbarui dirinya. Untuk instalasi lama, jalankan installer sekali lagi agar
+unit, config, dan aturan sudo ikut diperbarui, lalu:
+
+```sh
+sudo razad-daemon -update              # rilis terbaru
+sudo razad-daemon -update-version v0.14.1
+sudo razad-daemon -update -update-no-restart   # pasang saja, restart manual
+```
+
+Panel: Settings → Updates (hanya operator). Tombol *Update now* memanggil
+perintah yang sama dan me-restart service; sesi login tetap ada karena data
+tidak berubah. Binary lama disimpan sebagai `/usr/local/bin/razad-daemon.prev`.
+
+### Perubahan config
+
+- Config YAML sekarang benar-benar dibaca lewat `RAZAD_CONFIG`
+  (`/etc/razad/razad.yaml`). Sebelumnya file ini diabaikan, jadi `host`,
+  `port`, dan `data_dir` di dalamnya tidak berpengaruh.
+- File config dimiliki `root:razad` mode `0640`.
+- `secret_key` kosong tidak lagi menggagalkan start; kunci dibuat di
+  `<data>/secret.key` (`0600`) dan tidak pernah dirotasi otomatis.
+
+### Rollback
+
+Pasang kembali binary lama dari `razad-daemon.prev` atau rilis sebelumnya, lalu
+`sudo systemctl restart razad`. Data tetap kompatibel.
+
 ## v0.13.0 — 2026-12-12
 
 Migrasi `0010_security_scope`. Tidak ada variabel lingkungan baru yang wajib;

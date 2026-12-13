@@ -2,6 +2,37 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.14.0] - 2026-12-13
+
+### Added
+- **Self-update from the CLI and the panel.** `sudo razad-daemon -update` (or
+  `-update-version vX.Y.Z`) downloads the release, verifies `SHA256SUMS`,
+  replaces `/usr/local/bin/razad-daemon` atomically (the previous binary stays
+  as `razad-daemon.prev`), and restarts the unit. Data, config, and
+  `<data>/secret.key` are not touched. `-update-no-restart` stages only.
+- **Updates card in Settings.** Operators see the current and latest release and
+  can press *Update now*; the daemon checks the GitHub release feed, and the
+  installer writes `/etc/sudoers.d/razad-update` granting only
+  `razad-daemon -update -update-no-restart` and
+  `systemctl restart razad`. The panel never passes a version string to root, so
+  the sudoers rule cannot be turned into arbitrary execution. Members do not see
+  the card; the endpoint answers `403`.
+- `GET /api/v1/system/update` reports current/latest/available; `POST` starts the
+  update and returns `202` before the daemon restarts.
+
+### Fixed
+- **The generated config was never read.** `config.Load` only applied defaults
+  and `RAZAD_*` variables, while the unit passed the YAML through
+  `EnvironmentFile`, which systemd cannot parse. The daemon now reads the file
+  named by `RAZAD_CONFIG`, and the unit sets
+  `Environment=RAZAD_CONFIG=/etc/razad/razad.yaml`. A configured `host: 0.0.0.0`
+  now actually takes effect, so a forwarded port reaches the panel instead of a
+  loopback-only listener.
+- The config file is written `0640 root:razad` (previously `0640 root:root`),
+  so the service user can read it without exposing it to other accounts.
+- Invalid or unreadable `RAZAD_CONFIG` fails startup with a clear error instead
+  of silently falling back to defaults.
+
 ## [0.13.2] - 2026-12-13
 
 ### Fixed
@@ -366,6 +397,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.14.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.14.0
 [0.13.2]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.2
 [0.13.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.1
 [0.13.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.0

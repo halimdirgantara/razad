@@ -14,6 +14,14 @@
 		user_agent: string;
 		current: boolean;
 	};
+	type UpdateInfo = {
+		current: string;
+		latest: string;
+		available: boolean;
+		url?: string;
+		notes?: string;
+		updating: boolean;
+	};
 	type SystemInfo = {
 		version: string;
 		mode: string;
@@ -34,6 +42,9 @@
 	let organisasi = $state<Membership[]>([]);
 	let sesi = $state<SessionInfo[]>([]);
 	let info = $state<SystemInfo | null>(null);
+	let updateInfo = $state<UpdateInfo | null>(null);
+	let updateBusy = $state(false);
+	let updateMessage = $state('');
 	let memuat = $state(true);
 	let error = $state('');
 	let sukses = $state('');
@@ -105,10 +116,47 @@
 			}
 			if (s.data) sesi = s.data.sessions ?? [];
 			if (i.data) info = i.data;
+			void muatUpdate();
 		} catch {
 			error = 'Cannot reach the daemon';
 		} finally {
 			memuat = false;
+		}
+	}
+
+	async function muatUpdate() {
+		try {
+			const res = await api.get<UpdateInfo>('/system/update');
+			if (res.data) updateInfo = res.data;
+		} catch {
+			// Members get 403; the card simply stays hidden.
+		}
+	}
+
+	async function terapkanUpdate() {
+		updateBusy = true;
+		updateMessage = '';
+		try {
+			const res = await api.post<{ status: string; version: string }>('/system/update');
+			if (res.error) {
+				updateMessage = res.error.message;
+				return;
+			}
+			const target = res.data?.version ?? updateInfo?.latest ?? '';
+			updateMessage = `Memasang ${target}…`;
+			for (let i = 0; i < 60; i++) {
+				await new Promise((r) => setTimeout(r, 2000));
+				const check = await api.get<SystemInfo>('/system/info').catch(() => null);
+				if (check?.data && check.data.version === target) {
+					location.reload();
+					return;
+				}
+			}
+			updateMessage = 'Pembaruan masih berjalan. Muat ulang halaman ini beberapa saat lagi.';
+		} catch {
+			updateMessage = 'Pembaruan gagal dimulai.';
+		} finally {
+			updateBusy = false;
 		}
 	}
 
@@ -336,6 +384,32 @@
 				</p>
 			{/if}
 		</Card>
+
+		{#if updateInfo}
+			<Card title="Updates">
+				<dl class="info dua">
+					<div><dt>Current version</dt><dd>{updateInfo.current}</dd></div>
+					<div><dt>Latest release</dt><dd>{updateInfo.latest || 'unavailable'}</dd></div>
+				</dl>
+				{#if updateInfo.available}
+					<p class="text-muted meta">
+						A newer release is available. Updating replaces the binary and restarts the daemon;
+						data, config, and the secret key stay untouched.
+					</p>
+					{#if updateMessage}<p class="banner success">{updateMessage}</p>{/if}
+					<div class="aksi">
+						<Button onclick={terapkanUpdate} disabled={updateBusy}>
+							{updateBusy ? 'Updating…' : 'Update now'}
+						</Button>
+						{#if updateInfo.url}
+							<a class="text-muted meta" href={updateInfo.url} target="_blank" rel="noreferrer">Release notes</a>
+						{/if}
+					</div>
+				{:else}
+					<p class="text-muted meta">This installation is on the latest release.</p>
+				{/if}
+			</Card>
+		{/if}
 	</div>
 {/if}
 
