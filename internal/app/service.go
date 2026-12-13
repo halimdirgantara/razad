@@ -59,6 +59,7 @@ type LogStreamer interface {
 type Service struct {
 	gitToken      string
 	operatorCheck func(string) bool
+	allowLocalGit bool // test-only; never set from production config
 	tools         *toolchain.Manager
 	repo          *Repository
 	proc          process.Runner
@@ -150,21 +151,23 @@ func (s *Service) recordAudit(ctx context.Context, actorID, action, entityType, 
 }
 
 // Create creates a new application record.
-func validGitURL(raw string) bool {
+func (s *Service) validGitURL(raw string) bool {
 	url := strings.TrimSpace(raw)
 	if url == "" {
 		return true
 	}
+	if strings.HasPrefix(url, "file://") {
+		return s.allowLocalGit
+	}
 	return strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") ||
-		strings.HasPrefix(url, "ssh://") || strings.HasPrefix(url, "git@") ||
-		strings.HasPrefix(url, "file://")
+		strings.HasPrefix(url, "ssh://") || strings.HasPrefix(url, "git@")
 }
 
 func (s *Service) Create(userID, orgID string, req CreateAppRequest) (*domain.App, error) {
 	if req.Name == "" {
 		return nil, fmt.Errorf("app: name is required")
 	}
-	if !validGitURL(req.GitURL) {
+	if !s.validGitURL(req.GitURL) {
 		return nil, ErrInvalidGitURL
 	}
 	projectID := req.ProjectID
@@ -222,7 +225,7 @@ func (s *Service) Update(ctx context.Context, userID, appID string, req UpdateAp
 	}
 	if req.GitURL != nil {
 		url := strings.TrimSpace(*req.GitURL)
-		if !validGitURL(url) {
+		if !s.validGitURL(url) {
 			return nil, ErrInvalidGitURL
 		}
 		req.GitURL = &url

@@ -30,3 +30,13 @@ func TestCreateRejectsInvalidGitURL(t *testing.T) {
 		t.Fatalf("Create error = %v, want ErrInvalidGitURL", err)
 	}
 }
+
+func TestCreateRejectsLocalGitURLWithoutTestOptIn(t *testing.T) {
+	svc, _ := setupUploadTest(t)
+	_, err := svc.Create(testUserID, "", CreateAppRequest{
+		ProjectID: testProjectID, Name: "local-url", GitURL: "file:///tmp/repo",
+	})
+	if err != ErrInvalidGitURL {
+		t.Fatalf("Create error = %v, want ErrInvalidGitURL", err)
+	}
+}

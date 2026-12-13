@@ -60,14 +60,14 @@ func TestHandlerApplyAndRollback(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("apply failed: %d %s", rr.Code, rr.Body.String())
 	}
-	for _, p := range []string{"sites-available/app-one.conf", "sites-enabled/app-one.conf", "backups/app-one.conf.bak"} {
+	for _, p := range []string{"sites-available/org-1--app-one.conf", "sites-enabled/org-1--app-one.conf", "backups/org-1--app-one.conf.bak"} {
 		if _, err := os.Stat(filepath.Join(base, p)); err != nil {
 			t.Fatalf("expected file %s: %v", p, err)
 		}
 	}
 
 	// Simulate drift and rollback.
-	enabled := filepath.Join(base, "sites-enabled", "app-one.conf")
+	enabled := filepath.Join(base, "sites-enabled", "org-1--app-one.conf")
 	if err := os.WriteFile(enabled, []byte("changed"), 0o644); err != nil {
 		t.Fatalf("write drift failed: %v", err)
 	}

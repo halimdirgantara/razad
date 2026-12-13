@@ -240,6 +240,7 @@ func main() {
 
 	// --- Proxy ---
 	proxySvc := proxy.NewService(filepath.Join(cfg.DataDir, "nginx"))
+	proxySvc.SetForbiddenPorts(cfg.Port)
 	proxyHandler := proxy.NewHandler(proxySvc, auditSvc)
 
 	// --- SSL ---

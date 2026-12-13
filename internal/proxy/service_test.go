@@ -114,3 +114,31 @@ func TestPaths(t *testing.T) {
 		t.Fatalf("unexpected candidate path: %s", got)
 	}
 }
+
+func TestUpstreamDaemonPortRejected(t *testing.T) {
+	svc := NewService(t.TempDir())
+	svc.SetForbiddenPorts(8080)
+	binding := Binding{Name: "app", Domain: "app.example.com", UpstreamHost: "127.0.0.1", UpstreamPort: 8080}
+	if err := svc.Validate(binding); err == nil {
+		t.Fatal("expected daemon upstream port to be rejected")
+	}
+	binding.UpstreamPort = 3000
+	if err := svc.Validate(binding); err != nil {
+		t.Fatalf("ordinary app port rejected: %v", err)
+	}
+}
+
+func TestOrgScopedConfigPaths(t *testing.T) {
+	svc := NewService("/tmp/nginx")
+	a := Binding{OrgID: "org-a", Name: "app", Domain: "a.example.com", UpstreamHost: "127.0.0.1", UpstreamPort: 3000}
+	b := a
+	b.OrgID = "org-b"
+	pa, _ := svc.CandidatePath(a)
+	pb, _ := svc.CandidatePath(b)
+	if pa == pb {
+		t.Fatalf("orgs share config path: %s", pa)
+	}
+	if !strings.Contains(pa, "org-a--app.conf") || !strings.Contains(pb, "org-b--app.conf") {
+		t.Fatalf("unexpected paths: %s %s", pa, pb)
+	}
+}

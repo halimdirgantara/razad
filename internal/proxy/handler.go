@@ -107,6 +107,7 @@ func (h *Handler) Apply(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	binding := Binding{
+		OrgID:        orgID,
 		Name:         req.Name,
 		Domain:       req.Domain,
 		UpstreamHost: req.UpstreamHost,
@@ -162,6 +163,7 @@ func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	binding := Binding{
+		OrgID:        orgID,
 		Name:         req.Name,
 		Domain:       req.Domain,
 		UpstreamHost: req.UpstreamHost,

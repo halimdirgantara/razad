@@ -69,7 +69,9 @@ func setupTestService(t *testing.T) *Service {
 	dataDir := t.TempDir()
 	proc := process.New(process.Config{Runner: "local", DataDir: dataDir})
 	enc, _ := crypto.New("test-key-1234567890123456")
-	return NewService(repo, proc, enc, dataDir)
+	svc := NewService(repo, proc, enc, dataDir)
+	svc.allowLocalGit = true // tests use file:// fixture repos
+	return svc
 }
 
 func createGitRepoFixture(t *testing.T, files map[string]string) string {

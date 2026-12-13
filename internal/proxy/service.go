@@ -12,6 +12,7 @@ import (
 
 // Binding describes the minimum information needed to render an Nginx site.
 type Binding struct {
+	OrgID        string
 	Name         string
 	Domain       string
 	UpstreamHost string
@@ -22,12 +23,30 @@ type Binding struct {
 
 // Service renders and manages Nginx config scaffolding.
 type Service struct {
-	baseDir string
+	baseDir       string
+	forbiddenPort map[int]bool
 }
 
 // NewService creates a proxy service rooted at baseDir.
 func NewService(baseDir string) *Service {
-	return &Service{baseDir: baseDir}
+	return &Service{baseDir: baseDir, forbiddenPort: map[int]bool{}}
+}
+
+// SetForbiddenPorts rejects upstreams that point at the daemon or panel.
+func (s *Service) SetForbiddenPorts(ports ...int) {
+	s.forbiddenPort = map[int]bool{}
+	for _, port := range ports {
+		if port > 0 {
+			s.forbiddenPort[port] = true
+		}
+	}
+}
+
+func (b Binding) configStem() string {
+	if b.OrgID == "" {
+		return b.Name
+	}
+	return b.OrgID + "--" + b.Name
 }
 
 var namaSah = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -48,6 +67,9 @@ func (s *Service) Validate(binding Binding) error {
 	}
 	if binding.UpstreamPort <= 0 || binding.UpstreamPort > 65535 {
 		return fmt.Errorf("proxy: invalid upstream port")
+	}
+	if s.forbiddenPort[binding.UpstreamPort] {
+		return fmt.Errorf("proxy: upstream port %d belongs to the daemon", binding.UpstreamPort)
 	}
 	if binding.BodyLimitMB < 0 {
 		return fmt.Errorf("proxy: body limit must be >= 0")
@@ -111,7 +133,7 @@ func (s *Service) CandidatePath(binding Binding) (string, error) {
 	if err := s.Validate(binding); err != nil {
 		return "", err
 	}
-	return filepath.Join(s.baseDir, "sites-available", binding.Name+".conf"), nil
+	return filepath.Join(s.baseDir, "sites-available", binding.configStem()+".conf"), nil
 }
 
 // EnabledPath returns the path for the active site config.
@@ -119,7 +141,7 @@ func (s *Service) EnabledPath(binding Binding) (string, error) {
 	if err := s.Validate(binding); err != nil {
 		return "", err
 	}
-	return filepath.Join(s.baseDir, "sites-enabled", binding.Name+".conf"), nil
+	return filepath.Join(s.baseDir, "sites-enabled", binding.configStem()+".conf"), nil
 }
 
 // WriteCandidate writes the rendered config into sites-available.
@@ -194,7 +216,7 @@ func (s *Service) BackupPath(binding Binding) (string, error) {
 	if err := s.Validate(binding); err != nil {
 		return "", err
 	}
-	return filepath.Join(s.baseDir, "backups", binding.Name+".conf.bak"), nil
+	return filepath.Join(s.baseDir, "backups", binding.configStem()+".conf.bak"), nil
 }
 
 func copyFile(src, dst string) error {
