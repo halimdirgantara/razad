@@ -4,9 +4,10 @@ import "time"
 
 // Channel kinds decide the payload shape.
 const (
-	KindWebhook = "webhook"
-	KindSlack   = "slack"
-	KindDiscord = "discord"
+	KindWebhook  = "webhook"
+	KindSlack    = "slack"
+	KindDiscord  = "discord"
+	KindTelegram = "telegram"
 )
 
 // Event names a channel can subscribe to.

@@ -17,6 +17,7 @@
 	};
 
 	const KINDS = [
+		{ value: 'telegram', label: 'Telegram' },
 		{ value: 'webhook', label: 'Webhook (JSON)' },
 		{ value: 'slack', label: 'Slack' },
 		{ value: 'discord', label: 'Discord' }
@@ -42,8 +43,10 @@
 	let menyimpan = $state(false);
 
 	let nama = $state('');
-	let kind = $state('webhook');
+	let kind = $state('telegram');
 	let url = $state('');
+	let token = $state('');
+	let chatId = $state('');
 	let events = $state<string[]>(['job_failed']);
 
 	function toggleEvent(value: string) {
@@ -91,7 +94,9 @@
 			const res = await api.post<Channel>('/notifications', {
 				name: nama.trim(),
 				kind,
-				url: url.trim(),
+				...(kind === 'telegram'
+					? { token: token.trim(), chat_id: chatId.trim() }
+					: { url: url.trim() }),
 				events
 			});
 			if (!res.data) {
@@ -102,6 +107,8 @@
 			sukses = `${res.data.name} ditambahkan. Kirim tes untuk memastikan tersambung.`;
 			nama = '';
 			url = '';
+			token = '';
+			chatId = '';
 		} finally {
 			menyimpan = false;
 		}
@@ -164,8 +171,9 @@
 
 <h1>Notifications</h1>
 <p class="text-muted lead">
-	Outbound webhooks for things that went wrong. When a background job fails, every subscribed and
-	enabled channel gets one message. URLs are stored encrypted and only the host is shown here.
+	Outbound alerts for things that went wrong. Telegram is the default: add a bot token and chat
+	ID once, and subscribed events arrive as bot messages. Webhooks, Slack, and Discord are still
+	available. Tokens and URLs are stored encrypted and never shown again.
 </p>
 
 {#if error}
@@ -241,10 +249,26 @@
 					{/each}
 				</select>
 			</label>
-			<label class="penuh">
-				<span>Webhook URL</span>
-				<input bind:value={url} placeholder="https://hooks.slack.com/services/…" />
-			</label>
+			{#if kind === 'telegram'}
+				<label class="penuh">
+					<span>Bot token</span>
+					<input
+						type="password"
+						bind:value={token}
+						placeholder="123456789:AA…"
+						autocomplete="off"
+					/>
+				</label>
+				<label class="penuh">
+					<span>Chat ID</span>
+					<input bind:value={chatId} placeholder="-1001234567890 or @channel" />
+				</label>
+			{:else}
+				<label class="penuh">
+					<span>Webhook URL</span>
+					<input bind:value={url} placeholder="https://hooks.slack.com/services/…" />
+				</label>
+			{/if}
 			<label class="penuh">
 				<span>Send when</span>
 				<div class="pilihan">
@@ -264,7 +288,10 @@
 				<Button
 					type="submit"
 					variant="primary"
-					disabled={menyimpan || !nama.trim() || !url.trim() || events.length === 0}
+					disabled={menyimpan ||
+						!nama.trim() ||
+						(kind === 'telegram' ? !token.trim() || !chatId.trim() : !url.trim()) ||
+						events.length === 0}
 				>
 					{menyimpan ? 'Saving…' : 'Add channel'}
 				</Button>

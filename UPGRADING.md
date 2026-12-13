@@ -4,6 +4,19 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.1
+
+### Notifikasi Telegram
+Notifications → Add a channel sekarang memilih **Telegram** secara default.
+Isi nama, bot token dari @BotFather, chat ID (angka, negatif untuk grup, atau
+`@channel`), dan event yang diinginkan. Token disimpan terenkripsi dan tidak
+pernah dikembalikan API; yang terlihat hanya chat ID. Tombol **Send test**
+mengirim pesan lewat jalur bot yang sama.
+
+Channel webhook/Slack/Discord lama tetap berfungsi. Jika memakai API langsung,
+`POST /api/v1/notifications` tanpa `kind` sekarang berarti Telegram; kirim
+`kind: "webhook"` beserta `url` untuk perilaku lama.
+
 ## v0.16.0 — 2026-12-13
 
 Tidak ada migrasi database. Tidak ada variabel lingkungan wajib baru.

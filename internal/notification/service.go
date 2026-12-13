@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,20 +18,32 @@ import (
 
 // Service manages channels and delivers events to them.
 type Service struct {
-	repo   *Repository
-	enc    *crypto.Encrypter
-	client *http.Client
-	now    func() time.Time
+	repo         *Repository
+	enc          *crypto.Encrypter
+	client       *http.Client
+	now          func() time.Time
+	telegramBase string
 }
+
+type telegramConfig struct {
+	Token  string `json:"token"`
+	ChatID string `json:"chat_id"`
+}
+
+var (
+	telegramTokenRE = regexp.MustCompile(`^[0-9]{6,}:[A-Za-z0-9_-]{20,}$`)
+	telegramChatRE  = regexp.MustCompile(`^(-?[0-9]{3,}|@[A-Za-z0-9_]{4,})$`)
+)
 
 // NewService wires the notifier. A nil encrypter disables URL storage, which
 // only happens in tests that do not create channels.
 func NewService(repo *Repository, enc *crypto.Encrypter) *Service {
 	return &Service{
-		repo:   repo,
-		enc:    enc,
-		client: safeurl.NewClient(8 * time.Second),
-		now:    time.Now,
+		repo:         repo,
+		enc:          enc,
+		client:       safeurl.NewClient(8 * time.Second),
+		now:          time.Now,
+		telegramBase: "https://api.telegram.org",
 	}
 }
 
@@ -40,8 +53,8 @@ func (s *Service) List() ([]Channel, error) { return s.repo.List() }
 // Create validates and stores a channel. The URL is encrypted at rest.
 func (s *Service) Create(name, kind, rawURL string, events []string) (*Channel, error) {
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil, errors.New("notification: name must not be empty")
+	if err := validate(name, events); err != nil {
+		return nil, err
 	}
 	if kind != KindWebhook && kind != KindSlack && kind != KindDiscord {
 		return nil, fmt.Errorf("notification: unknown kind %q", kind)
@@ -52,21 +65,43 @@ func (s *Service) Create(name, kind, rawURL string, events []string) (*Channel, 
 		return nil, errors.New("notification: url must be an absolute http(s) URL on a public host")
 	}
 
-	if len(events) == 0 {
-		return nil, errors.New("notification: pick at least one event")
-	}
-	for _, e := range events {
-		if !validEvent(e) {
-			return nil, fmt.Errorf("notification: unknown event %q", e)
-		}
-	}
-
 	terenkripsi, err := s.enc.Encrypt([]byte(u.String()))
 	if err != nil {
 		return nil, fmt.Errorf("notification: encrypt url: %w", err)
 	}
 
 	id, err := s.repo.Create(name, kind, terenkripsi, hintURL(u), strings.Join(events, ","), s.now())
+	if err != nil {
+		return nil, err
+	}
+	ch, _, err := s.repo.Find(id)
+	return ch, err
+}
+
+// CreateTelegram stores a bot token and chat id, encrypted as one JSON blob.
+// The token is never shown by List; only the chat id appears in the hint.
+func (s *Service) CreateTelegram(name, token, chatID string, events []string) (*Channel, error) {
+	name = strings.TrimSpace(name)
+	if err := validate(name, events); err != nil {
+		return nil, err
+	}
+	token = strings.TrimSpace(token)
+	chatID = strings.TrimSpace(chatID)
+	if !telegramTokenRE.MatchString(token) {
+		return nil, errors.New("notification: that does not look like a Telegram bot token")
+	}
+	if !telegramChatRE.MatchString(chatID) {
+		return nil, errors.New("notification: chat id must be a number (groups: negative) or @channel")
+	}
+	secret, err := json.Marshal(telegramConfig{Token: token, ChatID: chatID})
+	if err != nil {
+		return nil, errors.New("notification: invalid telegram configuration")
+	}
+	terenkripsi, err := s.enc.Encrypt(secret)
+	if err != nil {
+		return nil, fmt.Errorf("notification: encrypt telegram config: %w", err)
+	}
+	id, err := s.repo.Create(name, KindTelegram, terenkripsi, "telegram: "+chatID, strings.Join(events, ","), s.now())
 	if err != nil {
 		return nil, err
 	}
@@ -185,8 +220,9 @@ func fmtBytes(n uint64) string {
 }
 
 func (s *Service) kirim(ch Channel, tujuan string, p Payload) error {
-	body, err := bangunBody(ch.Kind, p)
+	tujuan, body, err := s.permintaan(ch.Kind, tujuan, p)
 	if err != nil {
+		_ = s.repo.TouchDelivery(ch.ID, "invalid destination", s.now())
 		return err
 	}
 
@@ -202,6 +238,9 @@ func (s *Service) kirim(ch Channel, tujuan string, p Payload) error {
 	resp, err := s.client.Do(req)
 	if err != nil {
 		_ = s.repo.TouchDelivery(ch.ID, "network error", s.now())
+		if ch.Kind == KindTelegram {
+			return errors.New("network error: " + redactTelegram(err.Error()))
+		}
 		return fmt.Errorf("network error: %w", err)
 	}
 	defer resp.Body.Close()
@@ -216,6 +255,41 @@ func (s *Service) kirim(ch Channel, tujuan string, p Payload) error {
 	return nil
 }
 
+func redactTelegram(s string) string {
+	re := regexp.MustCompile(`/bot[^/\s]+/`)
+	return re.ReplaceAllString(s, "/bot***/")
+}
+
+func (s *Service) permintaan(kind, tujuan string, p Payload) (string, []byte, error) {
+	if kind != KindTelegram {
+		body, err := bangunBody(kind, p)
+		return tujuan, body, err
+	}
+	var cfg telegramConfig
+	if err := json.Unmarshal([]byte(tujuan), &cfg); err != nil || cfg.Token == "" || cfg.ChatID == "" {
+		return "", nil, errors.New("notification: invalid telegram configuration")
+	}
+	text := p.Title
+	if p.Message != "" {
+		text += "\n\n" + p.Message
+	}
+	body, err := json.Marshal(map[string]any{
+		"chat_id": cfg.ChatID, "text": potong(text, 4000), "disable_web_page_preview": true,
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	return strings.TrimRight(s.telegramBase, "/") + "/bot" + cfg.Token + "/sendMessage", body, nil
+}
+
+func potong(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
 func bangunBody(kind string, p Payload) ([]byte, error) {
 	switch kind {
 	case KindSlack:
@@ -225,6 +299,21 @@ func bangunBody(kind string, p Payload) ([]byte, error) {
 	default:
 		return json.Marshal(p)
 	}
+}
+
+func validate(name string, events []string) error {
+	if name == "" {
+		return errors.New("notification: name must not be empty")
+	}
+	if len(events) == 0 {
+		return errors.New("notification: pick at least one event")
+	}
+	for _, e := range events {
+		if !validEvent(e) {
+			return fmt.Errorf("notification: unknown event %q", e)
+		}
+	}
+	return nil
 }
 
 func validEvent(e string) bool {

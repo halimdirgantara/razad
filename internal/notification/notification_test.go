@@ -33,6 +33,59 @@ func siapkan(t *testing.T) (*Service, *Repository) {
 	return NewService(repo, enc), repo
 }
 
+func TestTelegramDelivery(t *testing.T) {
+	svc, _ := siapkan(t)
+	type pesan struct {
+		ChatID string `json:"chat_id"`
+		Text   string `json:"text"`
+	}
+	masuk := make(chan pesan, 1)
+	var jalur string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		jalur = r.URL.Path
+		var p pesan
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		masuk <- p
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	svc.telegramBase = srv.URL
+
+	token := "123456:abcdefghijklmnopqrstuvwxyz"
+	ch, err := svc.CreateTelegram("Ops Telegram", token, "-1001234567890", []string{EventDeployFailed})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if ch.Kind != KindTelegram || ch.Hint != "telegram: -1001234567890" {
+		t.Fatalf("channel: %+v", ch)
+	}
+	if gagal := svc.Notify(Payload{Event: EventDeployFailed, Title: "Deploy gagal: web", Message: "build error"}); len(gagal) != 0 {
+		t.Fatalf("notify: %v", gagal)
+	}
+	p := <-masuk
+	if p.ChatID != "-1001234567890" || p.Text != "Deploy gagal: web\n\nbuild error" {
+		t.Fatalf("payload: %+v", p)
+	}
+	if jalur != "/bot"+token+"/sendMessage" {
+		t.Fatalf("path: %s", jalur)
+	}
+}
+
+func TestTelegramValidation(t *testing.T) {
+	svc, _ := siapkan(t)
+	for _, k := range []struct {
+		name, token, chat string
+	}{
+		{"", "123456:abcdefghijklmnopqrstuvwxyz", "123"},
+		{"Ops", "bukan-token", "123"},
+		{"Ops", "123456:abcdefghijklmnopqrstuvwxyz", "chat salah"},
+	} {
+		if _, err := svc.CreateTelegram(k.name, k.token, k.chat, []string{EventJobFailed}); err == nil {
+			t.Errorf("mau error untuk %+v", k)
+		}
+	}
+}
+
 func TestCreateValidasi(t *testing.T) {
 	svc, _ := siapkan(t)
 	kasus := []struct {

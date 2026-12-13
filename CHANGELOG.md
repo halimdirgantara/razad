@@ -2,6 +2,21 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.1] - 2026-12-13
+
+Notifications default to Telegram, so a bot can be connected without a webhook.
+
+### Added
+- **Telegram notification channel**: add a bot token and chat ID under
+  Notifications. The token is encrypted at rest as one JSON blob in the
+  existing secret column, never returned by the API, and only the chat ID is
+  shown as the hint. Delivery posts `sendMessage` with the event title and
+  message, truncating text to Telegram's 4096-character limit.
+- Telegram is the default channel type in the panel and for
+  `POST /notifications` when `kind` is omitted; `webhook`, `slack`, and
+  `discord` are unchanged. `POST /notifications/{id}/test` exercises the same
+  bot path.
+
 ## [0.16.0] - 2026-12-13
 
 Deploys now provision what the repository needs and can be driven by the

@@ -22,6 +22,8 @@ type CreateRequest struct {
 	Name   string   `json:"name"`
 	Kind   string   `json:"kind"`
 	URL    string   `json:"url"`
+	Token  string   `json:"token"`
+	ChatID string   `json:"chat_id"`
 	Events []string `json:"events"`
 }
 
@@ -56,9 +58,15 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Kind == "" {
-		req.Kind = KindWebhook
+		req.Kind = KindTelegram
 	}
-	ch, err := h.svc.Create(req.Name, req.Kind, req.URL, req.Events)
+	var ch *Channel
+	var err error
+	if req.Kind == KindTelegram {
+		ch, err = h.svc.CreateTelegram(req.Name, req.Token, req.ChatID, req.Events)
+	} else {
+		ch, err = h.svc.Create(req.Name, req.Kind, req.URL, req.Events)
+	}
 	if err != nil {
 		api.WriteError(w, http.StatusBadRequest, "invalid_channel", err.Error())
 		return
