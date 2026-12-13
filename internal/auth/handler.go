@@ -11,23 +11,29 @@ import (
 
 // Handler exposes auth-related HTTP endpoints.
 type Handler struct {
-	svc       *Service
-	limiter   *Limiter
-	ipLimiter *Limiter
+	svc              *Service
+	limiter          *Limiter
+	ipLimiter        *Limiter
+	registrationOpen bool
 }
 
 // NewHandler creates an auth HTTP handler. Login attempts are throttled per
 // client address and account: five wrong passwords in five minutes.
 func NewHandler(svc *Service) *Handler {
 	return &Handler{
-		svc:       svc,
-		limiter:   NewLimiter(DefaultMaxAttempts, DefaultWindow),
-		ipLimiter: NewLimiter(30, DefaultWindow),
+		svc:              svc,
+		limiter:          NewLimiter(DefaultMaxAttempts, DefaultWindow),
+		ipLimiter:        NewLimiter(30, DefaultWindow),
+		registrationOpen: true,
 	}
 }
 
 // SetLimiter replaces the throttle, used by tests to keep windows short.
 func (h *Handler) SetLimiter(l *Limiter) { h.limiter = l }
+
+// SetRegistrationOpen controls public signup. A closed instance still allows
+// existing accounts and operator-created users; it only refuses this route.
+func (h *Handler) SetRegistrationOpen(open bool) { h.registrationOpen = open }
 
 // kunciLimiter memakai alamat klien, bukan X-Forwarded-For: header itu bisa
 // dipalsukan sehingga batasnya justru mudah dilewati.
@@ -137,6 +143,10 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 
 // Register handles POST /api/v1/auth/register.
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
+	if !h.registrationOpen {
+		writeError(w, http.StatusForbidden, "registration_closed", "registration is disabled on this instance")
+		return
+	}
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
 		return

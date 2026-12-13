@@ -149,6 +149,7 @@ func main() {
 	authRepo := auth.NewRepository(db)
 	authSvc := auth.NewService(authRepo, cfg.Auth.SessionTTLMinutes)
 	authHandler := auth.NewHandler(authSvc)
+	authHandler.SetRegistrationOpen(strings.ToLower(strings.TrimSpace(os.Getenv("RAZAD_REGISTRATION"))) != "closed")
 	authMiddleware := auth.Middleware(authSvc)
 
 	// --- Org ---

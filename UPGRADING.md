@@ -4,6 +4,21 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.2
+
+### Deploy source dan race
+Deploy aplikasi upload tidak lagi menghapus direktori sumber. Deploy Git
+memakai staging dan hanya mengganti release setelah build selesai; clone yang
+gagal meninggalkan release lama di disk. Process runner lokal sekarang memakai
+mutex untuk map proses.
+
+### Menutup registrasi
+Set `RAZAD_REGISTRATION=closed` pada environment unit (misalnya
+`/etc/razad/git.env`, mode `0600`) untuk menolak `POST /api/v1/auth/register`
+dengan `403 registration_closed`. Akun lama tetap bisa login; user baru harus
+dibuat oleh operator. Default tetap `open` sampai model kepercayaan v1
+ditetapkan.
+
 ## v0.16.1
 
 ### Notifikasi Telegram

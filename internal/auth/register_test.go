@@ -50,3 +50,16 @@ func TestRegisterHandlerFallsBackToEmail(t *testing.T) {
 		t.Errorf("name = %q, want the email", user.Name)
 	}
 }
+
+func TestRegisterClosed(t *testing.T) {
+	svc := newTestService(t)
+	h := NewHandler(svc)
+	h.SetRegistrationOpen(false)
+	body := strings.NewReader(`{"name":"Orang","email":"closed@example.test","password":"password123"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", body)
+	rec := httptest.NewRecorder()
+	h.Register(rec, req)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "registration_closed") {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}

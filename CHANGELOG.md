@@ -2,6 +2,21 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.2] - 2026-12-13
+
+### Fixed
+- **Deploy no longer destroys uploaded source.** Uploaded apps keep their
+  workdir; Git deploys clone and build into a staging directory and promote it
+  only after the old instance is stopped, keeping a `.prev` copy. A failed
+  clone leaves the previous release on disk.
+- **Process runner data race.** The local runner protects its process map with
+  a mutex and tracks completion separately from `exec.Cmd.ProcessState`, so
+  concurrent start/stop/status calls cannot panic the daemon.
+
+### Added
+- `RAZAD_REGISTRATION=closed` disables public signup with
+  `403 registration_closed`; existing users and operator-created accounts are
+  unaffected. Default remains open.
 ## [0.16.1] - 2026-12-13
 
 Notifications default to Telegram, so a bot can be connected without a webhook.
