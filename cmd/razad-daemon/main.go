@@ -153,7 +153,12 @@ func main() {
 	projectHandler := projects.NewHandler(projectSvc)
 
 	// --- Crypto ---
-	enc, err := crypto.New(cfg.Auth.SecretKey)
+	secret, err := config.EnsureSecretKey(cfg.DataDir, cfg.Auth.SecretKey)
+	if err != nil {
+		slog.Error("failed to prepare the secret key", "error", err)
+		os.Exit(1)
+	}
+	enc, err := crypto.New(secret)
 	if err != nil {
 		slog.Error("failed to initialize crypto", "error", err)
 		os.Exit(1)

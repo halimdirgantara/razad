@@ -2,6 +2,17 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.13.2] - 2026-12-13
+
+### Fixed
+- A fresh `-install` unit started with an empty `secret_key` because the
+  generated config leaves it commented out, so `razad.service` crash-looped on
+  `crypto: invalid key: secret must not be empty`. The daemon now loads
+  `<data>/secret.key`, or creates a random 32-byte key there with mode `0600`,
+  when neither the config nor `RAZAD_SECRET_KEY` provides one. Existing installs
+  recover on the next restart; the key never changes once written.
+- Installer output no longer prints literal `\033[...]` escapes.
+
 ## [0.13.1] - 2026-12-12
 
 ### Fixed
@@ -355,6 +366,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.13.2]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.2
 [0.13.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.1
 [0.13.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.0
 [0.12.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.12.0

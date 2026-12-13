@@ -144,7 +144,7 @@ run_daemon_install() {
 post_install_message() {
     cat <<EOF
 
-  \033[1;32mRazad installed successfully.\033[0m
+  Razad installed successfully.
 
   Binary:    ${INSTALL_BIN}
   Config:    ${CONFIG_PATH}
@@ -159,7 +159,7 @@ post_install_message() {
     email:    admin@razad.local
     password: set RAZAD_ADMIN_PASSWORD before the first start, or read
               ${DATA_DIR}/initial-admin-password.txt (0600).
-    \033[1;31mchange this password after the first login\033[0m
+    change this password after the first login
 
 EOF
 }
