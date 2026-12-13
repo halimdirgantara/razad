@@ -56,16 +56,17 @@ type LogStreamer interface {
 
 // Service handles app management business logic.
 type Service struct {
-	gitToken     string
-	tools        *toolchain.Manager
-	repo         *Repository
-	proc         process.Runner
-	enc          *crypto.Encrypter
-	audit        *audit.Service
-	dataDir      string
-	logStreams   LogStreamer
-	policyGuard  PolicyGuard
-	deployFailed func(appID, appName, deploymentID, message string)
+	gitToken      string
+	operatorCheck func(string) bool
+	tools         *toolchain.Manager
+	repo          *Repository
+	proc          process.Runner
+	enc           *crypto.Encrypter
+	audit         *audit.Service
+	dataDir       string
+	logStreams    LogStreamer
+	policyGuard   PolicyGuard
+	deployFailed  func(appID, appName, deploymentID, message string)
 }
 
 // NewService creates an app service.
@@ -88,6 +89,14 @@ func (s *Service) SetAuditor(auditor *audit.Service) {
 // SetGitToken supplies a token for private HTTPS clones. It is only used as a
 // git URL rewrite so the token never appears in argv or log lines.
 func (s *Service) SetGitToken(token string) { s.gitToken = strings.TrimSpace(token) }
+
+// SetOperatorCheck lets the service decide whether a caller may use the shared
+// Git token. Without it, no clone uses the operator credential.
+func (s *Service) SetOperatorCheck(check func(userID string) bool) { s.operatorCheck = check }
+
+func (s *Service) mayUseGitToken(userID string) bool {
+	return s.operatorCheck != nil && s.operatorCheck(userID)
+}
 
 // SetToolchain enables downloading Node.js and Composer into the data dir.
 func (s *Service) SetToolchain(m *toolchain.Manager) { s.tools = m }
@@ -301,7 +310,7 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 	}
 
 	logParts := []string{fmt.Sprintf("Preparing deployment in %s", workDir)}
-	if err := s.fetchSource(ctx, app.GitURL, workDir); err != nil {
+	if err := s.fetchSource(ctx, app.GitURL, workDir, s.mayUseGitToken(userID)); err != nil {
 		return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("clone: %v", err))
 	}
 	if app.GitURL != "" {
@@ -417,18 +426,18 @@ func (s *Service) promoteStage(appID, stageDir string) error {
 	return nil
 }
 
-func (s *Service) prepareAppDir(appID string) (string, error) {
-	appDir := filepath.Join(s.dataDir, "apps", appID)
-	if err := os.RemoveAll(appDir); err != nil {
-		return "", err
+func (s *Service) gitTokenEnv() []string {
+	if s.gitToken == "" {
+		return nil
 	}
-	if err := os.MkdirAll(appDir, 0o755); err != nil {
-		return "", err
+	return []string{
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=url.https://x-access-token:" + s.gitToken + "@github.com/.insteadOf",
+		"GIT_CONFIG_VALUE_0=https://github.com/",
 	}
-	return appDir, nil
 }
 
-func (s *Service) fetchSource(ctx context.Context, gitURL, workDir string) error {
+func (s *Service) fetchSource(ctx context.Context, gitURL, workDir string, allowToken bool) error {
 	if gitURL == "" {
 		return nil
 	}
@@ -440,14 +449,10 @@ func (s *Service) fetchSource(ctx context.Context, gitURL, workDir string) error
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "git", "clone", "--depth", "1", gitURL, workDir)
-	if s.gitToken != "" && strings.HasPrefix(gitURL, "https://github.com/") {
+	if allowToken && s.gitToken != "" && strings.HasPrefix(gitURL, "https://github.com/") {
 		// The rewrite keeps the token out of argv; git reads it from the
 		// environment only for this child process.
-		cmd.Env = append(os.Environ(),
-			"GIT_CONFIG_COUNT=1",
-			"GIT_CONFIG_KEY_0=url.https://x-access-token:"+s.gitToken+"@github.com/.insteadOf",
-			"GIT_CONFIG_VALUE_0=https://github.com/",
-		)
+		cmd.Env = append(os.Environ(), s.gitTokenEnv()...)
 	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -619,7 +624,9 @@ func (s *Service) Delete(ctx context.Context, userID, appID string) error {
 	if _, err := s.repo.FindByIDForUser(userID, appID); err != nil {
 		return ErrNotFound
 	}
-	_ = s.proc.Stop(ctx, appID)
+	if s.proc != nil {
+		_ = s.proc.Stop(ctx, appID)
+	}
 	if s.logStreams != nil {
 		s.logStreams.UnwatchApp(appID)
 	}
@@ -627,11 +634,30 @@ func (s *Service) Delete(ctx context.Context, userID, appID string) error {
 	if err := s.repo.Delete(appID); err != nil {
 		return err
 	}
-	// The row is gone, so the work directory and logs are unreachable; remove
-	// them instead of leaving the next app to inherit stale files.
-	_ = os.RemoveAll(filepath.Join(s.dataDir, "apps", appID))
-	_ = os.RemoveAll(filepath.Join(s.dataDir, "logs", appID))
+	// The row is gone, so every path derived from the app id is unreachable.
+	// Remove the workdir, deploy staging/previous copies, generated .env and
+	// SQLite file too; otherwise deleted apps keep source and secrets on disk.
+	s.removeAppFiles(appID)
 	return nil
+}
+
+func (s *Service) removeAppFiles(appID string) {
+	paths := []string{
+		filepath.Join(s.dataDir, "apps", appID),
+		filepath.Join(s.dataDir, "apps", appID+".prev"),
+		filepath.Join(s.dataDir, "apps", appID+".upload-old"),
+		filepath.Join(s.dataDir, "appenv", appID+".env"),
+		filepath.Join(s.dataDir, "appdata", appID+".sqlite"),
+		filepath.Join(s.dataDir, "logs", appID),
+	}
+	for _, path := range paths {
+		_ = os.RemoveAll(path)
+	}
+	if stages, err := filepath.Glob(filepath.Join(s.dataDir, "apps", appID+".stage-*")); err == nil {
+		for _, path := range stages {
+			_ = os.RemoveAll(path)
+		}
+	}
 }
 
 // MaxUploadBytes is the hard cap on uploaded archive size.
@@ -648,24 +674,36 @@ func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, s
 		return nil, fmt.Errorf("app: upload too large (%d > %d bytes)", size, MaxUploadBytes)
 	}
 
-	workDir, err := s.prepareAppDir(appID)
+	// Extract into a sibling temp directory first. Never remove the current
+	// source until the new archive has been fully validated and extracted.
+	appsDir := filepath.Join(s.dataDir, "apps")
+	if err := os.MkdirAll(appsDir, 0o755); err != nil {
+		return nil, fmt.Errorf("app: prepare workdir: %w", err)
+	}
+	tmpRoot, err := os.MkdirTemp(appsDir, appID+".upload-")
 	if err != nil {
 		return nil, fmt.Errorf("app: prepare workdir: %w", err)
 	}
+	defer os.RemoveAll(tmpRoot)
 
-	archivePath := filepath.Join(workDir, "_upload-"+filepath.Base(filename))
+	archivePath := filepath.Join(tmpRoot, "archive")
 	if err := writeToTemp(archivePath, body); err != nil {
 		return nil, fmt.Errorf("app: write upload: %w", err)
 	}
-	if err := extractArchive(archivePath, filename, workDir); err != nil {
-		_ = os.Remove(archivePath)
+	sourceDir := filepath.Join(tmpRoot, "source")
+	if err := os.MkdirAll(sourceDir, 0o755); err != nil {
+		return nil, fmt.Errorf("app: prepare workdir: %w", err)
+	}
+	if err := extractArchive(archivePath, filename, sourceDir); err != nil {
 		return nil, fmt.Errorf("app: extract archive: %w", err)
 	}
-	// Archive extraction succeeded; remove the temp file.
-	_ = os.Remove(archivePath)
-
-	if entries, err := os.ReadDir(workDir); err == nil && len(entries) == 0 {
+	if entries, err := os.ReadDir(sourceDir); err == nil && len(entries) == 0 {
 		return nil, fmt.Errorf("app: archive contained no files")
+	}
+
+	target := filepath.Join(appsDir, appID)
+	if err := replaceDir(target, sourceDir); err != nil {
+		return nil, fmt.Errorf("app: replace source: %w", err)
 	}
 
 	if err := s.repo.SetSourceType(appID, "upload"); err != nil {
@@ -675,6 +713,28 @@ func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, s
 		"filename": filename, "bytes": size,
 	})
 	return s.repo.FindByIDForUser(userID, appID)
+}
+
+// replaceDir swaps src into target, restoring the old directory if the rename
+// fails. src is consumed; target is removed only after the new tree exists.
+func replaceDir(target, src string) error {
+	old := target + ".upload-old"
+	if err := os.RemoveAll(old); err != nil {
+		return err
+	}
+	if _, err := os.Stat(target); err == nil {
+		if err := os.Rename(target, old); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(src, target); err != nil {
+		_ = os.Rename(old, target)
+		return err
+	}
+	_ = os.RemoveAll(old)
+	return nil
 }
 
 // writeToTemp streams an upload to a temporary file in workDir.
