@@ -23,6 +23,7 @@ func TestHandlerSimpanDanChat(t *testing.T) {
 	}, nil)
 	e := siapkan(t)
 	h := NewHandler(e.svc)
+	h.SetOrgAdminCheck(func(orgID, userID string) (bool, error) { return true, nil })
 
 	rec := httptest.NewRecorder()
 	h.Settings(rec, mintaAI(http.MethodGet, "/api/v1/ai/settings", "", e.user))
@@ -81,9 +82,32 @@ func TestHandlerSimpanDanChat(t *testing.T) {
 func TestHandlerTanpaSesi(t *testing.T) {
 	e := siapkan(t)
 	h := NewHandler(e.svc)
+	h.SetOrgAdminCheck(func(orgID, userID string) (bool, error) { return true, nil })
 	rec := httptest.NewRecorder()
 	h.Chat(rec, mintaAI(http.MethodPost, "/api/v1/ai/chat", `{"message":"halo"}`, ""))
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("tanpa sesi harus 401, dapat %d", rec.Code)
+	}
+}
+
+func TestSettingsWritesRequireAdmin(t *testing.T) {
+	e := siapkan(t)
+	h := NewHandler(e.svc)
+	h.SetOrgAdminCheck(func(orgID, userID string) (bool, error) { return false, nil })
+
+	rec := httptest.NewRecorder()
+	h.Settings(rec, mintaAI(http.MethodPut, "/api/v1/ai/settings", `{"provider":"openai"}`, e.user))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "admin_required") {
+		t.Fatalf("member PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.Settings(rec, mintaAI(http.MethodDelete, "/api/v1/ai/settings", "", e.user))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("member DELETE: %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.Settings(rec, mintaAI(http.MethodGet, "/api/v1/ai/settings", "", e.user))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("member GET should stay readable: %d", rec.Code)
 	}
 }

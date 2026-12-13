@@ -14,11 +14,35 @@ import (
 
 // Handler exposes the assistant endpoints.
 type Handler struct {
-	svc *Service
+	svc      *Service
+	adminFor func(orgID, userID string) (bool, error)
 }
 
 // NewHandler builds the AI handler.
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+
+// SetOrgAdminCheck injects the organization role lookup. Without it, settings
+// writes fail closed; reads stay available to every member.
+func (h *Handler) SetOrgAdminCheck(check func(orgID, userID string) (bool, error)) {
+	h.adminFor = check
+}
+
+func (h *Handler) requireAdmin(w http.ResponseWriter, r *http.Request, orgID, uid string) bool {
+	if h.adminFor == nil {
+		api.WriteError(w, http.StatusForbidden, "admin_required", "organization admin authority is required")
+		return false
+	}
+	ok, err := h.adminFor(orgID, uid)
+	if err != nil {
+		api.WriteError(w, http.StatusInternalServerError, "internal_error", "cannot check organization membership")
+		return false
+	}
+	if !ok {
+		api.WriteError(w, http.StatusForbidden, "admin_required", "organization admin authority is required")
+		return false
+	}
+	return true
+}
 
 func userID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := requestctx.UserID(r.Context())
@@ -56,6 +80,7 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	orgID := identity(r).OrgID
+	uid := requestctx.UserID(r.Context())
 
 	switch r.Method {
 	case http.MethodGet:
@@ -71,6 +96,9 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, http.StatusOK, map[string]any{"configured": true, "settings": cfg})
 
 	case http.MethodPut, http.MethodPatch:
+		if !h.requireAdmin(w, r, orgID, uid) {
+			return
+		}
 		var in SaveInput
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 			api.WriteError(w, http.StatusBadRequest, "invalid_body", "body must be JSON")
@@ -91,6 +119,9 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, http.StatusOK, map[string]any{"configured": cfg != nil, "settings": cfg})
 
 	case http.MethodDelete:
+		if !h.requireAdmin(w, r, orgID, uid) {
+			return
+		}
 		if err := h.svc.ClearFor(orgID); err != nil {
 			api.WriteError(w, http.StatusInternalServerError, "internal_error", "cannot clear the assistant settings")
 			return
