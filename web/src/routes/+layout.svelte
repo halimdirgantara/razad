@@ -26,6 +26,7 @@
 
 			const token = localStorage.getItem('razad_token');
 			if (!token) {
+				authChecked = true;
 				goto('/login');
 				return;
 			}
@@ -50,6 +51,12 @@
 
 		initializeAuth();
 		return () => window.removeEventListener('resize', handleViewportChange);
+	});
+
+	// The layout survives client-side navigation, so a login that happens after
+	// this component mounted must lift the loading gate without a hard reload.
+	$effect(() => {
+		if ($isAuthenticated) authChecked = true;
 	});
 
 	function toggleMenu(e: Event) {

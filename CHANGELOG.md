@@ -2,6 +2,15 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.14.1] - 2026-12-13
+
+### Fixed
+- **Login stayed on "Loading..." until a manual refresh.** The root layout ran
+  its auth check once on mount; an unauthenticated visit redirected to `/login`
+  without setting `authChecked`, and the client-side navigation back to `/` did
+  not remount the layout. The gate is now lifted when authentication succeeds,
+  and the redirect path sets it before leaving.
+
 ## [0.14.0] - 2026-12-13
 
 ### Added
@@ -397,6 +406,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.14.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.14.1
 [0.14.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.14.0
 [0.13.2]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.2
 [0.13.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.1
