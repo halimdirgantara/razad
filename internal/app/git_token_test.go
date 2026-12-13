@@ -20,3 +20,13 @@ func TestGitTokenRequiresOperatorCheck(t *testing.T) {
 		t.Fatalf("token env = %v", svc.gitTokenEnv())
 	}
 }
+
+func TestCreateRejectsInvalidGitURL(t *testing.T) {
+	svc, _ := setupUploadTest(t)
+	_, err := svc.Create(testUserID, "", CreateAppRequest{
+		ProjectID: testProjectID, Name: "bad-url", GitURL: "ftp://example.test/repo",
+	})
+	if err != ErrInvalidGitURL {
+		t.Fatalf("Create error = %v, want ErrInvalidGitURL", err)
+	}
+}

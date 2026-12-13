@@ -397,7 +397,7 @@ func TestDeploy_ClonesGitRepoIntoAppDir(t *testing.T) {
 	created, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name:      "git-clone-test",
 		ProjectID: testProjectID,
-		GitURL:    repoDir,
+		GitURL:    "file://" + repoDir,
 		Runtime:   "node",
 		StartCmd:  "sleep 2",
 	})
@@ -424,7 +424,7 @@ func TestDeploy_FailedStartMarksDeploymentFailed(t *testing.T) {
 	created, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name:      "git-fail-test",
 		ProjectID: testProjectID,
-		GitURL:    repoDir,
+		GitURL:    "file://" + repoDir,
 		Runtime:   "node",
 		StartCmd:  "sh -c 'exit 7'",
 	})
@@ -470,7 +470,7 @@ func TestDeploy_UsesRuntimeDetectionWhenStartCommandMissing(t *testing.T) {
 	created, err := svc.Create(testUserID, "", CreateAppRequest{
 		Name:      "git-detect-test",
 		ProjectID: testProjectID,
-		GitURL:    repoDir,
+		GitURL:    "file://" + repoDir,
 	})
 	if err != nil {
 		t.Fatalf("Create failed: %v", err)

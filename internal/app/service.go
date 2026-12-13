@@ -32,6 +32,7 @@ var (
 	ErrInvalidName        = errors.New("app: name is required")
 	ErrInvalidRuntime     = errors.New("app: runtime must be one of node, bun, go, python, php, ruby, container, unknown")
 	ErrInvalidGitURL      = errors.New("app: git URL must start with http://, https://, ssh://, or git@")
+	ErrUploadGitApp       = errors.New("app: upload is not available for a Git-backed app")
 )
 
 // runtimePilihan is the set an app may be pinned to. Empty means "let the
@@ -149,9 +150,22 @@ func (s *Service) recordAudit(ctx context.Context, actorID, action, entityType, 
 }
 
 // Create creates a new application record.
+func validGitURL(raw string) bool {
+	url := strings.TrimSpace(raw)
+	if url == "" {
+		return true
+	}
+	return strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") ||
+		strings.HasPrefix(url, "ssh://") || strings.HasPrefix(url, "git@") ||
+		strings.HasPrefix(url, "file://")
+}
+
 func (s *Service) Create(userID, orgID string, req CreateAppRequest) (*domain.App, error) {
 	if req.Name == "" {
 		return nil, fmt.Errorf("app: name is required")
+	}
+	if !validGitURL(req.GitURL) {
+		return nil, ErrInvalidGitURL
 	}
 	projectID := req.ProjectID
 	if projectID == "" {
@@ -208,8 +222,7 @@ func (s *Service) Update(ctx context.Context, userID, appID string, req UpdateAp
 	}
 	if req.GitURL != nil {
 		url := strings.TrimSpace(*req.GitURL)
-		if url != "" && !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") &&
-			!strings.HasPrefix(url, "ssh://") && !strings.HasPrefix(url, "git@") {
+		if !validGitURL(url) {
 			return nil, ErrInvalidGitURL
 		}
 		req.GitURL = &url
@@ -448,7 +461,7 @@ func (s *Service) fetchSource(ctx context.Context, gitURL, workDir string, allow
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", "clone", "--depth", "1", gitURL, workDir)
+	cmd := exec.CommandContext(ctx, "git", "clone", "--depth", "1", "--", gitURL, workDir)
 	if allowToken && s.gitToken != "" && strings.HasPrefix(gitURL, "https://github.com/") {
 		// The rewrite keeps the token out of argv; git reads it from the
 		// environment only for this child process.
@@ -676,12 +689,23 @@ func (s *Service) removeAppFiles(appID string) {
 // MaxUploadBytes is the hard cap on uploaded archive size.
 const MaxUploadBytes = 100 << 20 // 100 MiB
 
+// Extraction limits stop a small compressed archive from exhausting the disk
+// or inode table.
+const (
+	MaxExtractedBytes = 300 << 20
+	MaxArchiveEntries = 10000
+)
+
 // UploadSource accepts a tar.gz or zip archive and extracts it into the app
 // work directory. The app's source_type is set to "upload" so subsequent
 // deploys use the cached workspace.
 func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, size int64) (*domain.App, error) {
-	if _, err := s.repo.FindByIDForUser(userID, appID); err != nil {
+	app, err := s.repo.FindByIDForUser(userID, appID)
+	if err != nil {
 		return nil, ErrNotFound
+	}
+	if app.GitURL != "" {
+		return nil, ErrUploadGitApp
 	}
 	if size > MaxUploadBytes {
 		return nil, fmt.Errorf("app: upload too large (%d > %d bytes)", size, MaxUploadBytes)
@@ -787,6 +811,8 @@ func untarGz(archivePath, dest string) error {
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
+	var total int64
+	entries := 0
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -798,6 +824,14 @@ func untarGz(archivePath, dest string) error {
 		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir {
 			continue
 		}
+		entries++
+		if entries > MaxArchiveEntries {
+			return fmt.Errorf("archive has too many entries")
+		}
+		if hdr.Size < 0 || total+hdr.Size > MaxExtractedBytes {
+			return fmt.Errorf("archive expands beyond %d bytes", int64(MaxExtractedBytes))
+		}
+		total += hdr.Size
 		// Path-traversal guard: reject absolute paths and `..` segments
 		// regardless of how they would resolve.
 		if filepath.IsAbs(hdr.Name) || strings.HasPrefix(hdr.Name, "/") {
@@ -836,6 +870,10 @@ func unzip(archivePath, dest string) error {
 		return err
 	}
 	defer r.Close()
+	var total uint64
+	if len(r.File) > MaxArchiveEntries {
+		return fmt.Errorf("archive has too many entries")
+	}
 	for _, f := range r.File {
 		if filepath.IsAbs(f.Name) || strings.HasPrefix(f.Name, "/") {
 			return fmt.Errorf("illegal path in archive: %s", f.Name)
@@ -845,6 +883,10 @@ func unzip(archivePath, dest string) error {
 		if err != nil || strings.HasPrefix(rel, "..") {
 			return fmt.Errorf("illegal path in archive: %s", f.Name)
 		}
+		if total+f.UncompressedSize64 > MaxExtractedBytes {
+			return fmt.Errorf("archive expands beyond %d bytes", int64(MaxExtractedBytes))
+		}
+		total += f.UncompressedSize64
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return err

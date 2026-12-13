@@ -408,8 +408,10 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing app id")
 		return
 	}
-	// 100 MiB hard cap.
-	if err := r.ParseMultipartForm(100 << 20); err != nil {
+	// A multipart request can wrap the archive in overhead; leave 1 MiB for
+	// that while MaxUploadBytes remains the archive cap checked by the service.
+	r.Body = http.MaxBytesReader(w, r.Body, MaxUploadBytes+(1<<20))
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "invalid_form", err.Error())
 		return
 	}
@@ -430,6 +432,9 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			code = "not_found"
 		case strings.Contains(err.Error(), "too large"):
 			status = http.StatusRequestEntityTooLarge
+		case errors.Is(err, ErrUploadGitApp):
+			status = http.StatusConflict
+			code = "upload_git_app"
 		}
 		api.WriteError(w, status, code, err.Error())
 		return

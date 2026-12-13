@@ -68,3 +68,20 @@ func TestDeleteRemovesDerivedAppFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadRejectsGitBackedApp(t *testing.T) {
+	svc, h := setupUploadTest(t)
+	app, err := svc.Create(testUserID, "", CreateAppRequest{
+		ProjectID: testProjectID, Name: "git-upload", GitURL: "https://example.test/repo.git",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := makeTarGz(t, map[string]string{"index.js": "console.log('x')"})
+	req := uploadRequest(t, "/api/v1/apps/"+app.ID+"/upload", "app.tar.gz", archive, testUserID)
+	rr := httptest.NewRecorder()
+	h.Upload(rr, req)
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("upload to git app = %d %s, want 409", rr.Code, rr.Body.String())
+	}
+}

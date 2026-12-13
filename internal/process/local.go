@@ -101,7 +101,7 @@ func (r *localRunner) Start(ctx context.Context, name, command string, env []str
 	if err := os.MkdirAll(logDir, 0755); err != nil {
 		return fmt.Errorf("process: create log dir: %w", err)
 	}
-	f, err := os.OpenFile(filepath.Join(logDir, "output.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	f, err := os.OpenFile(filepath.Join(logDir, "output.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return fmt.Errorf("process: open log file: %w", err)
 	}

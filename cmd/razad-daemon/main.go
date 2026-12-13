@@ -206,6 +206,10 @@ func main() {
 	// --- Health Collector ---
 	healthCollector := server.NewCollector(cfg.DataDir)
 
+	_ = os.Chmod(cfg.DataDir, 0o700)
+	_ = os.MkdirAll(filepath.Join(cfg.DataDir, "logs"), 0o700)
+	_ = os.Chmod(filepath.Join(cfg.DataDir, "logs"), 0o700)
+
 	// --- WebSocket Hub ---
 	wsHub := websocketpkg.NewHub(cfg.AllowedOrigins...)
 	logStreamer := observability.NewLogStreamer(wsHub, cfg.DataDir)
@@ -268,6 +272,11 @@ func main() {
 	aiSvc.SetWorkspace(projectSvc, dbSvc, domainSvc, sslSvc, backupSvc)
 	aiHandler := ai.NewHandler(aiSvc)
 	aiHandler.SetOrgAdminCheck(func(orgID, userID string) (bool, error) {
+		// A brand-new user has no project/app yet, so EnsurePersonal has not
+		// created the membership row. Their personal org is still theirs.
+		if orgID == "org-"+userID {
+			return true, nil
+		}
 		m, err := orgRepo.FindMember(orgID, userID)
 		if err != nil {
 			if errors.Is(err, org.ErrNotFound) {

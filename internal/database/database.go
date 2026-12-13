@@ -8,6 +8,8 @@ package database
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -36,6 +38,24 @@ func Open(cfg config.DatabaseConfig) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("database: ping failed: %w", err)
 	}
+	if driver == "sqlite3" {
+		secureSQLiteFiles(cfg.DSN)
+	}
 
 	return db, nil
+}
+
+// secureSQLiteFiles tightens the database and its WAL sidecars. SQLite creates
+// them with the process umask, which is often 0644.
+func secureSQLiteFiles(dsn string) {
+	path := strings.TrimPrefix(dsn, "file:")
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	if path == "" || path == ":memory:" {
+		return
+	}
+	for _, name := range []string{path, path + "-wal", path + "-shm"} {
+		_ = os.Chmod(name, 0o600)
+	}
 }
