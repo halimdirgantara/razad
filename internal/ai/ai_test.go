@@ -111,7 +111,7 @@ func TestSimpanValidasi(t *testing.T) {
 	}
 
 	// Kunci tersimpan terenkripsi, bukan teks biasa.
-	row, _ := e.svc.repo.Get(e.user)
+	row, _ := e.svc.repo.Get("org-" + e.user)
 	if row.KeyEnc == "" || strings.Contains(row.KeyEnc, "sk-uji") {
 		t.Errorf("kunci tidak terenkripsi: %q", row.KeyEnc)
 	}

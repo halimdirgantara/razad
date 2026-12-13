@@ -90,12 +90,12 @@ func TestSecondRiskyCallIsRefused(t *testing.T) {
 	e, hasil := chatWithToolCall(t, "deploy_app", `{\"app_id\":\"ghost\"}`, "Waiting.")
 	_ = hasil
 	def := toolDef{}
-	for _, d := range e.svc.tools() {
+	for _, d := range e.svc.tools(Identity{UserID: e.user, OrgID: "org-" + e.user}) {
 		if d.Spec.Name == "deploy_app" {
 			def = d
 		}
 	}
-	if _, err := e.svc.stageAction(e.user, def, []byte(`{"app_id":"ghost"}`)); !errors.Is(err, ErrActionPending) {
+	if _, err := e.svc.stageAction(Identity{UserID: e.user, OrgID: "org-" + e.user}, def, []byte(`{"app_id":"ghost"}`)); !errors.Is(err, ErrActionPending) {
 		t.Fatalf("second stage err = %v, want ErrActionPending", err)
 	}
 }

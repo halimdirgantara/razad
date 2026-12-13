@@ -74,10 +74,18 @@
 	async function muat() {
 		memuat = true;
 		try {
-			const [capRes, cfgRes] = await Promise.all([
+			const [capRes, cfgRes, histRes] = await Promise.all([
 				api.get<{ presets: Preset[]; tools: ToolSpec[]; safety_notes: string[] }>('/ai'),
-				api.get<{ configured: boolean; settings?: Settings }>('/ai/settings')
+				api.get<{ configured: boolean; settings?: Settings }>('/ai/settings'),
+				api.get<{ messages: { role: 'user' | 'assistant'; text: string; tools?: ToolTrace[] }[] }>('/ai/history')
 			]);
+			if (histRes.data?.messages) {
+				pesan = histRes.data.messages.map((m) => ({
+					role: m.role,
+					text: m.text,
+					tools: m.tools ?? []
+				}));
+			}
 			if (capRes.data) {
 				presets = capRes.data.presets ?? [];
 				tools = capRes.data.tools ?? [];
@@ -162,31 +170,96 @@
 	async function kirim() {
 		const isi = tanya.trim();
 		if (!isi || mengirim) return;
-		pesan = [...pesan, { role: 'user', text: isi }];
+		pesan = [...pesan, { role: 'user', text: isi }, { role: 'assistant', text: 'Thinking…', tools: [] }];
+		const idx = pesan.length - 1;
 		tanya = '';
 		mengirim = true;
 		error = '';
 		try {
-			const res = await api.post<{ reply: string; tools: ToolTrace[]; pending?: PendingAction }>('/ai/chat', { message: isi });
-			if (res.error) {
-				error = res.error.message;
-				pesan = [...pesan, { role: 'assistant', text: 'I could not answer: ' + res.error.message }];
+			const token = localStorage.getItem('razad_token');
+			const res = await fetch('/api/v1/ai/chat/stream', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					...(token ? { Authorization: `Bearer ${token}` } : {})
+				},
+				body: JSON.stringify({ message: isi })
+			});
+			if (!res.ok || !res.body) {
+				let pesanGalat = 'The assistant could not answer.';
+				try {
+					const body = await res.json();
+					pesanGalat = body?.error?.message ?? pesanGalat;
+				} catch {
+					// keep the generic message
+				}
+				error = pesanGalat;
+				ubahPesan(idx, { text: 'I could not answer: ' + pesanGalat });
 				return;
 			}
-			pesan = [
-				...pesan,
-				{
-					role: 'assistant',
-					text: res.data?.reply ?? '(empty reply)',
-					tools: res.data?.tools ?? [],
-					pending: res.data?.pending ?? null
+
+			const reader = res.body.getReader();
+			const decoder = new TextDecoder();
+			let buffer = '';
+			for (;;) {
+				const { value, done } = await reader.read();
+				if (done) break;
+				buffer += decoder.decode(value, { stream: true });
+				let batas = buffer.indexOf('\n\n');
+				while (batas >= 0) {
+					const blok = buffer.slice(0, batas);
+					buffer = buffer.slice(batas + 2);
+					batas = buffer.indexOf('\n\n');
+					const even = blok.split('\n').find((l) => l.startsWith('event: '))?.slice(7) ?? 'message';
+					const data = blok.split('\n').find((l) => l.startsWith('data: '))?.slice(6) ?? '';
+					let isiData: any = null;
+					try {
+						isiData = JSON.parse(data);
+					} catch {
+						continue;
+					}
+					if (even === 'tool') {
+						ubahPesan(idx, {
+							text: `Running ${isiData.name}…`,
+							tools: [...(pesan[idx].tools ?? []), { name: isiData.name, args: isiData.args ?? '', result: '', error: false }]
+						});
+					} else if (even === 'tool_result') {
+						const lama = [...(pesan[idx].tools ?? [])];
+						const pos = lama.findIndex((t) => t.name === isiData.name && !t.result);
+						if (pos >= 0) lama[pos] = isiData;
+						else lama.push(isiData);
+						ubahPesan(idx, { tools: lama });
+					} else if (even === 'done') {
+						ubahPesan(idx, {
+							text: isiData.reply ?? '(empty reply)',
+							tools: isiData.tools ?? [],
+							pending: isiData.pending ?? null
+						});
+					} else if (even === 'error') {
+						error = isiData.message ?? 'The assistant failed.';
+						ubahPesan(idx, { text: 'I could not answer: ' + error });
+					}
 				}
-			];
+			}
+			if (pesan[idx].text === 'Thinking…') {
+				ubahPesan(idx, { text: '(no reply)' });
+			}
 		} catch {
 			error = 'Cannot reach the daemon';
+			ubahPesan(idx, { text: 'I could not answer: ' + error });
 		} finally {
 			mengirim = false;
 		}
+	}
+
+	async function hapusRiwayat() {
+		if (!confirm('Clear this conversation history?')) return;
+		const res = await api.delete('/ai/history');
+		if (res.error) {
+			error = res.error.message;
+			return;
+		}
+		pesan = [];
 	}
 
 	function ubahPesan(i: number, patch: Partial<Pesan>) {
@@ -372,6 +445,11 @@
 		{/if}
 
 		<Card title="3. Ask the assistant">
+			{#if pesan.length > 0}
+				<div class="aksi" style="justify-content: flex-end; margin-bottom: 0.5rem;">
+					<Button variant="ghost" size="sm" onclick={hapusRiwayat}>Clear history</Button>
+				</div>
+			{/if}
 			<div class="obrolan">
 				{#if pesan.length === 0}
 					<div class="kosong">
@@ -426,11 +504,6 @@
 						{/if}
 					</div>
 				{/each}
-				{#if mengirim}
-					<div class="balon assistant">
-						<p class="isi-pesan text-muted">Thinking… checking the panel.</p>
-					</div>
-				{/if}
 			</div>
 
 			<form class="kirim" onsubmit={(e) => { e.preventDefault(); kirim(); }}>
@@ -448,8 +521,9 @@
 				<Button type="submit" disabled={mengirim || !tanya.trim()}>Send</Button>
 			</form>
 			<p class="text-muted meta kaki">
-				The assistant can use {tools.length} tools: {tools.map((t) => t.name).join(', ')}. It cannot
-				delete apps or run shell commands, and deploy, restart, and stop wait for your confirmation.
+				The assistant can use {tools.length} tools: {tools.map((t) => t.name).join(', ')}. It can
+				create and edit apps, but cannot run shell commands. Deploy, restart, stop, delete, and jobs
+				wait for your confirmation; jobs and backups are operator-only.
 			</p>
 		</Card>
 	{:else if !ubah}

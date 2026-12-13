@@ -2,6 +2,37 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.15.0] - 2026-12-13
+
+Assistant capabilities and safety release: the chat can now create and edit
+apps, keeps its conversation, and leans on the same organization and operator
+boundaries as the panel.
+
+### Added
+- **App authoring tools**: `create_app` (name, project, runtime, git URL, start
+  command), `update_app`, `set_env` (values encrypted, never returned), and
+  `delete_app`. Create/update/env apply immediately; delete is staged.
+- **Conversation history** per user and organization (`ai_messages`, migration
+  `0011`). The last 20 turns are fed back to the model, `GET/DELETE
+  /api/v1/ai/history` manage it, and the panel restores it on load with a
+  *Clear history* button.
+- **Infrastructure reads**: `list_projects`, `list_databases` (no credentials),
+  `list_domains`, `list_certificates`, `list_backups` (operator).
+- **Progress streaming**: `POST /api/v1/ai/chat/stream` emits `tool`,
+  `tool_result`, `done`, and `error` server-sent events; the panel renders tool
+  progress while the turn runs.
+- **Per-organization provider settings** (`ai_org_settings`): one key and model
+  shared by the organization's members. Existing personal settings are copied
+  into the personal organization by migration `0011`.
+
+### Security
+- `run_job` is now a **staged** action and, like `list_jobs` and
+  `list_backups`, operator-only. Members do not see those tools and a direct
+  call is refused, closing the path that let a member read or run daemon-wide
+  jobs through chat.
+- `delete_app` is staged; `create_app`/`update_app`/`set_env` keep the caller's
+  ownership and organization checks.
+
 ## [0.14.1] - 2026-12-13
 
 ### Fixed
@@ -406,6 +437,7 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.15.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.15.0
 [0.14.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.14.1
 [0.14.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.14.0
 [0.13.2]: https://github.com/halimdirgantara/razad/releases/tag/v0.13.2

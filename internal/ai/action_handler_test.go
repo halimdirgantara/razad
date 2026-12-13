@@ -12,7 +12,7 @@ func TestHandlerActionConfirmAndCancel(t *testing.T) {
 
 	var deploy toolDef
 	var stop toolDef
-	for _, d := range e.svc.tools() {
+	for _, d := range e.svc.tools(Identity{UserID: e.user, OrgID: "org-" + e.user}) {
 		switch d.Spec.Name {
 		case "deploy_app":
 			deploy = d
@@ -22,7 +22,7 @@ func TestHandlerActionConfirmAndCancel(t *testing.T) {
 	}
 
 	// Confirm runs the tool with the caller's identity; the ghost app fails.
-	act, err := e.svc.stageAction(e.user, deploy, []byte(`{"app_id":"ghost"}`))
+	act, err := e.svc.stageAction(Identity{UserID: e.user, OrgID: "org-" + e.user}, deploy, []byte(`{"app_id":"ghost"}`))
 	if err != nil {
 		t.Fatalf("stage deploy: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestHandlerActionConfirmAndCancel(t *testing.T) {
 	}
 
 	// Cancel answers 204 and drops the action.
-	act2, err := e.svc.stageAction(e.user, stop, []byte(`{"app_id":"ghost"}`))
+	act2, err := e.svc.stageAction(Identity{UserID: e.user, OrgID: "org-" + e.user}, stop, []byte(`{"app_id":"ghost"}`))
 	if err != nil {
 		t.Fatalf("stage stop: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestHandlerActionConfirmAndCancel(t *testing.T) {
 	}
 
 	// Another user cannot confirm someone else's action.
-	act3, err := e.svc.stageAction(e.user, deploy, []byte(`{"app_id":"ghost"}`))
+	act3, err := e.svc.stageAction(Identity{UserID: e.user, OrgID: "org-" + e.user}, deploy, []byte(`{"app_id":"ghost"}`))
 	if err != nil {
 		t.Fatalf("stage third: %v", err)
 	}

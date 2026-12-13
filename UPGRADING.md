@@ -4,6 +4,30 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.15.0 — 2026-12-13
+
+Migrasi `0011_ai_org_history`. Tidak ada variabel lingkungan baru.
+
+### Yang berubah
+
+- **Pengaturan AI sekarang per organisasi.** Kunci dan model disimpan di
+  `ai_org_settings` dan dipakai bersama anggota organisasi, bukan lagi per
+  pengguna. Migrasi menyalin konfigurasi pengguna ke organisasi personalnya
+  (`org-<user_id>`) bila organisasi itu ada, jadi tidak perlu memasukkan ulang
+  kunci. Jika beberapa anggota punya konfigurasi berbeda, yang pertama tersalin
+  yang dipakai; periksa dan simpan ulang bila perlu.
+- **Riwayat percakapan disimpan** di `ai_messages` per pengguna+organisasi.
+  Endpoint baru: `GET|DELETE /api/v1/ai/history`.
+- **Streaming**: `POST /api/v1/ai/chat/stream` (SSE). Panel memakainya; klien
+  lama di `/ai/chat` tetap berfungsi.
+- **Tool baru**: `create_app`, `update_app`, `set_env`, `delete_app`,
+  `list_projects`, `list_databases`, `list_domains`, `list_certificates`,
+  `list_backups`.
+- **Keamanan**: `run_job` kini staged dan operator-only; `list_jobs` dan
+  `list_backups` juga operator-only dan tidak lagi ditawarkan ke member.
+  `delete_app` staged. `create_app`/`update_app`/`set_env` langsung jalan dan
+  tetap memakai pemeriksaan ownership/organisasi.
+
 ## v0.14.0 — 2026-12-13
 
 Tidak ada migrasi database.

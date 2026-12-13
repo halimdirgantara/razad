@@ -3,10 +3,12 @@ package ai
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/razad/razad/internal/api"
+	"github.com/razad/razad/internal/auth"
 	"github.com/razad/razad/internal/requestctx"
 )
 
@@ -27,6 +29,14 @@ func userID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return id, true
 }
 
+func identity(r *http.Request) Identity {
+	id := Identity{UserID: requestctx.UserID(r.Context()), OrgID: requestctx.OrgID(r.Context()), Operator: auth.IsOperator(r)}
+	if id.OrgID == "" && id.UserID != "" {
+		id.OrgID = personalOrg(id.UserID)
+	}
+	return id
+}
+
 // Index handles GET /api/v1/ai: provider presets, tools, and safety notes.
 func (h *Handler) Index(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -36,19 +46,20 @@ func (h *Handler) Index(w http.ResponseWriter, r *http.Request) {
 	if _, ok := userID(w, r); !ok {
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, h.svc.Capabilities())
+	api.WriteJSON(w, http.StatusOK, h.svc.CapabilitiesFor(identity(r)))
 }
 
-// Settings handles GET, PUT, and DELETE /api/v1/ai/settings.
+// Settings handles GET, PUT, and DELETE /api/v1/ai/settings. Settings belong to
+// the caller's active organization, so every member shares one provider.
 func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
-	id, ok := userID(w, r)
-	if !ok {
+	if _, ok := userID(w, r); !ok {
 		return
 	}
+	orgID := identity(r).OrgID
 
 	switch r.Method {
 	case http.MethodGet:
-		cfg, err := h.svc.Settings(id)
+		cfg, err := h.svc.SettingsFor(orgID)
 		if errors.Is(err, ErrNoSettings) {
 			api.WriteJSON(w, http.StatusOK, map[string]any{"configured": false})
 			return
@@ -65,7 +76,7 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 			api.WriteError(w, http.StatusBadRequest, "invalid_body", "body must be JSON")
 			return
 		}
-		if err := h.svc.SaveSettings(id, in); err != nil {
+		if err := h.svc.SaveSettingsFor(orgID, in); err != nil {
 			switch {
 			case errors.Is(err, ErrUnknownProvider):
 				api.WriteError(w, http.StatusBadRequest, "unknown_provider", err.Error())
@@ -76,11 +87,11 @@ func (h *Handler) Settings(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		cfg, _ := h.svc.Settings(id)
+		cfg, _ := h.svc.SettingsFor(orgID)
 		api.WriteJSON(w, http.StatusOK, map[string]any{"configured": cfg != nil, "settings": cfg})
 
 	case http.MethodDelete:
-		if err := h.svc.Clear(id); err != nil {
+		if err := h.svc.ClearFor(orgID); err != nil {
 			api.WriteError(w, http.StatusInternalServerError, "internal_error", "cannot clear the assistant settings")
 			return
 		}
@@ -97,11 +108,10 @@ func (h *Handler) Test(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
 		return
 	}
-	id, ok := userID(w, r)
-	if !ok {
+	if _, ok := userID(w, r); !ok {
 		return
 	}
-	hasil, err := h.svc.TestFor(r.Context(), id)
+	hasil, err := h.svc.TestForOrg(r.Context(), identity(r).OrgID)
 	if err != nil {
 		tulisGalatProvider(w, err)
 		return
@@ -112,34 +122,108 @@ func (h *Handler) Test(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func bacaPesan(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var in struct {
+		Message string `json:"message"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		api.WriteError(w, http.StatusBadRequest, "invalid_body", "body must be JSON with a message")
+		return "", false
+	}
+	if strings.TrimSpace(in.Message) == "" {
+		api.WriteError(w, http.StatusBadRequest, "empty_message", "ask something first")
+		return "", false
+	}
+	return strings.TrimSpace(in.Message), true
+}
+
 // Chat handles POST /api/v1/ai/chat.
 func (h *Handler) Chat(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
 		return
 	}
-	id, ok := userID(w, r)
+	if _, ok := userID(w, r); !ok {
+		return
+	}
+	message, ok := bacaPesan(w, r)
 	if !ok {
 		return
 	}
-	var in struct {
-		Message string `json:"message"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
-		api.WriteError(w, http.StatusBadRequest, "invalid_body", "body must be JSON with a message")
-		return
-	}
-	if strings.TrimSpace(in.Message) == "" {
-		api.WriteError(w, http.StatusBadRequest, "empty_message", "ask something first")
-		return
-	}
-
-	hasil, err := h.svc.Chat(r.Context(), id, in.Message)
+	hasil, err := h.svc.ChatAs(r.Context(), identity(r), message)
 	if err != nil {
 		tulisGalatProvider(w, err)
 		return
 	}
 	api.WriteJSON(w, http.StatusOK, hasil)
+}
+
+// ChatStream handles POST /api/v1/ai/chat/stream with server-sent events:
+// "tool" while a tool runs, "tool_result" after it, "done" with the final
+// ChatResult, and "error" if the turn fails.
+func (h *Handler) ChatStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
+		return
+	}
+	if _, ok := userID(w, r); !ok {
+		return
+	}
+	message, ok := bacaPesan(w, r)
+	if !ok {
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		api.WriteError(w, http.StatusInternalServerError, "stream_unsupported", "streaming is not available")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	emit := func(event string, data any) {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return
+		}
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
+		flusher.Flush()
+	}
+
+	hasil, err := h.svc.ChatStream(r.Context(), identity(r), message, emit)
+	if err != nil {
+		emit("error", map[string]string{"message": err.Error()})
+		return
+	}
+	emit("done", hasil)
+}
+
+// History handles GET and DELETE /api/v1/ai/history for the active organization.
+func (h *Handler) History(w http.ResponseWriter, r *http.Request) {
+	if _, ok := userID(w, r); !ok {
+		return
+	}
+	id := identity(r)
+	switch r.Method {
+	case http.MethodGet:
+		turns, err := h.svc.History(id.UserID, id.OrgID, 50)
+		if err != nil {
+			api.WriteError(w, http.StatusInternalServerError, "internal_error", "cannot read the history")
+			return
+		}
+		api.WriteJSON(w, http.StatusOK, map[string]any{"messages": turns})
+	case http.MethodDelete:
+		if err := h.svc.ClearHistory(id.UserID, id.OrgID); err != nil {
+			api.WriteError(w, http.StatusInternalServerError, "internal_error", "cannot clear the history")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET or DELETE")
+	}
 }
 
 func tulisGalatProvider(w http.ResponseWriter, err error) {
@@ -161,8 +245,7 @@ func (h *Handler) Action(w http.ResponseWriter, r *http.Request) {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
 		return
 	}
-	id, ok := userID(w, r)
-	if !ok {
+	if _, ok := userID(w, r); !ok {
 		return
 	}
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/ai/actions/"), "/")
@@ -172,17 +255,18 @@ func (h *Handler) Action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actionID, keputusan := bagian[0], bagian[1]
+	id := identity(r)
 
 	switch keputusan {
 	case "confirm":
-		hasil, err := h.svc.ConfirmAction(r.Context(), id, actionID)
+		hasil, err := h.svc.ConfirmActionAs(r.Context(), id, actionID)
 		if err != nil {
 			tulisGalatAksi(w, err)
 			return
 		}
 		api.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "result": hasil})
 	case "cancel":
-		if err := h.svc.CancelAction(r.Context(), id, actionID); err != nil {
+		if err := h.svc.CancelAction(r.Context(), id.UserID, actionID); err != nil {
 			tulisGalatAksi(w, err)
 			return
 		}
