@@ -108,7 +108,13 @@ func (s *Service) Start(ctx context.Context, actorID, profileID string, password
 	s.status = Status{Running: true, ProfileID: profileID, State: "running", StartedAt: time.Now()}
 	s.mu.Unlock()
 
-	go s.run(actorID, profile, password)
+	// Take a private copy and clear the caller's slice before the worker
+	// starts, so no caller can race with the worker's final zeroing.
+	owned := append([]byte(nil), password...)
+	for i := range password {
+		password[i] = 0
+	}
+	go s.run(actorID, profile, owned)
 	return nil
 }
 

@@ -45,5 +45,8 @@ jobs:
       - name: go test
         run: go test ./... -count=1 -short
 
+      - name: go test -race
+        run: go test -race ./... -count=1 -short
+
       - name: Build the daemon
         run: CGO_ENABLED=1 go build -trimpath -o /tmp/razad-daemon ./cmd/razad-daemon

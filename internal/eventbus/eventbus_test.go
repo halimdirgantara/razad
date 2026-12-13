@@ -2,6 +2,7 @@ package eventbus
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -51,12 +52,12 @@ func TestSubscribeAndPublish(t *testing.T) {
 func TestMultipleSubscribers(t *testing.T) {
 	bus := New()
 
-	count := 0
+	var count atomic.Int32
 	done := make(chan struct{}, 2)
 
 	for i := 0; i < 2; i++ {
 		bus.Subscribe("test", func(e Event) {
-			count++
+			count.Add(1)
 			done <- struct{}{}
 		})
 	}
@@ -75,9 +76,9 @@ func TestMultipleSubscribers(t *testing.T) {
 func TestUnsubscribe(t *testing.T) {
 	bus := New()
 
-	called := false
+	var called atomic.Bool
 	unsub := bus.Subscribe("test", func(e Event) {
-		called = true
+		called.Store(true)
 	})
 
 	unsub()
@@ -86,7 +87,7 @@ func TestUnsubscribe(t *testing.T) {
 	// Give the goroutine a moment to run (it shouldn't)
 	time.Sleep(50 * time.Millisecond)
 
-	if called {
+	if called.Load() {
 		t.Error("handler should not be called after unsubscribe")
 	}
 }
@@ -94,24 +95,23 @@ func TestUnsubscribe(t *testing.T) {
 func TestDifferentEventTypes(t *testing.T) {
 	bus := New()
 
-	testCalled := false
-	otherCalled := false
+	var testCalled, otherCalled atomic.Bool
 
 	bus.Subscribe("test", func(e Event) {
-		testCalled = true
+		testCalled.Store(true)
 	})
 	bus.Subscribe("other", func(e Event) {
-		otherCalled = true
+		otherCalled.Store(true)
 	})
 
 	bus.Publish(testEvent{payload: "only-test"})
 
 	time.Sleep(50 * time.Millisecond)
 
-	if !testCalled {
+	if !testCalled.Load() {
 		t.Error("test handler should be called")
 	}
-	if otherCalled {
+	if otherCalled.Load() {
 		t.Error("other handler should NOT be called")
 	}
 }
