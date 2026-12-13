@@ -149,7 +149,7 @@ func main() {
 	authRepo := auth.NewRepository(db)
 	authSvc := auth.NewService(authRepo, cfg.Auth.SessionTTLMinutes)
 	authHandler := auth.NewHandler(authSvc)
-	authHandler.SetRegistrationOpen(strings.ToLower(strings.TrimSpace(os.Getenv("RAZAD_REGISTRATION"))) != "closed")
+	authHandler.SetRegistrationOpen(auth.RegistrationOpen(os.Getenv("RAZAD_REGISTRATION")))
 	authMiddleware := auth.Middleware(authSvc)
 
 	// --- Org ---
@@ -210,6 +210,10 @@ func main() {
 	appRepo := app.NewRepository(db)
 	appSvc := app.NewService(appRepo, procRunner, enc, cfg.DataDir)
 	appSvc.SetGitToken(cfg.GitToken)
+	appSvc.SetOperatorCheck(func(userID string) bool {
+		u, err := authRepo.FindByID(userID)
+		return err == nil && u.IsOperator
+	})
 	appSvc.SetToolchain(toolchain.New(filepath.Join(cfg.DataDir, "toolchains")))
 	appSvc.SetAuditor(auditSvc)
 	wsHub.SetAuthorization(authSvc, appRepo)
@@ -259,6 +263,16 @@ func main() {
 	aiSvc := ai.NewService(ai.NewRepository(db), enc, appSvc, jobSvc, auditSvc)
 	aiSvc.SetWorkspace(projectSvc, dbSvc, domainSvc, sslSvc, backupSvc)
 	aiHandler := ai.NewHandler(aiSvc)
+	aiHandler.SetOrgAdminCheck(func(orgID, userID string) (bool, error) {
+		m, err := orgRepo.FindMember(orgID, userID)
+		if err != nil {
+			if errors.Is(err, org.ErrNotFound) {
+				return false, nil
+			}
+			return false, err
+		}
+		return m.Role == "admin" || m.Role == "owner", nil
+	})
 
 	notifSvc := notification.NewService(notification.NewRepository(db), enc)
 	diskSvc := disk.NewService(cfg.DataDir, cfg.Disk.WarnPercent, cfg.Disk.CritPercent)

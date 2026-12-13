@@ -38,7 +38,7 @@ func (s *Service) CheckDeploy(ctx context.Context, userID, appID string) (*Deplo
 	}
 	tmp := filepath.Join(s.dataDir, "tmp", "check-"+appID)
 	defer os.RemoveAll(tmp)
-	if err := s.fetchSource(ctx, app.GitURL, tmp); err != nil {
+	if err := s.fetchSource(ctx, app.GitURL, tmp, s.mayUseGitToken(userID)); err != nil {
 		return nil, err
 	}
 	project, err := runtimepkg.Analyze(tmp)
