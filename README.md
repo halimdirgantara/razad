@@ -93,6 +93,32 @@ make web-dev
 
 The Vite dev server proxies `/api` requests to the Go backend on `:8080`.
 
+## Production Install & Updates
+
+On a fresh Linux host (root):
+
+```bash
+curl -fsSL https://github.com/halimdirgantara/razad/raw/main/scripts/install.sh | sudo bash
+sudo systemctl enable --now razad
+```
+
+The installer writes `/usr/local/bin/razad-daemon`, `/etc/razad/razad.yaml`,
+`/var/lib/razad`, the `razad.service` unit, and `/etc/sudoers.d/razad-update`
+for panel-driven updates. Set `RAZAD_ADMIN_PASSWORD` before the first start, or
+read the generated password in `/var/lib/razad/initial-admin-password.txt`.
+
+Update an existing installation without reinstalling:
+
+```bash
+sudo razad-daemon -update                     # latest release
+sudo razad-daemon -update -update-version v0.14.0
+sudo razad-daemon -update -update-no-restart  # stage only
+```
+
+Operators can also use **Settings → Updates → Update now**. The updater verifies
+the release `SHA256SUMS`, replaces the binary atomically, keeps the previous one
+as `razad-daemon.prev`, and restarts the unit; data and config are untouched.
+
 ### Full Release Build
 
 ```bash
