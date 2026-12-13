@@ -274,9 +274,26 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 		_ = s.repo.UpdateDeploymentStatus(deployment.ID, "running", "Preparing deployment workspace")
 	}
 
-	workDir, err := s.prepareAppDir(appID)
-	if err != nil {
-		return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("prepare workspace: %v", err))
+	// Uploaded apps keep their workdir: deleting it would destroy the only
+	// copy of the source, because fetchSource is a no-op without a git URL.
+	workDir := filepath.Join(s.dataDir, "apps", appID)
+	var stageDir string
+	if app.SourceType == "upload" && app.GitURL == "" {
+		if workDir, err = s.ensureAppDir(appID); err != nil {
+			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("prepare workspace: %v", err))
+		}
+	} else {
+		// Clone/build into a staging directory so a failed clone never removes
+		// the release that is still serving traffic.
+		stageDir = filepath.Join(s.dataDir, "apps", appID+".stage-"+deployment.ID)
+		if err := os.RemoveAll(stageDir); err != nil {
+			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("prepare workspace: %v", err))
+		}
+		if err := os.MkdirAll(stageDir, 0o755); err != nil {
+			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("prepare workspace: %v", err))
+		}
+		defer os.RemoveAll(stageDir) // no-op after a successful promote
+		workDir = stageDir
 	}
 
 	if s.logStreams != nil {
@@ -334,6 +351,12 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 	} else {
 		logParts = append(logParts, "Stopped previous instance")
 	}
+	if stageDir != "" {
+		if err := s.promoteStage(appID, stageDir); err != nil {
+			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("promote release: %v", err))
+		}
+		workDir = filepath.Join(s.dataDir, "apps", appID)
+	}
 
 	slog.Info("deploy: starting app", "app", appID, "cmd", startCommand)
 	if err := s.proc.Start(ctx, appID, startCommand, flattenEnv(mergeEnv(env, toolEnv)), workDir); err != nil {
@@ -360,6 +383,38 @@ func redact(text, secret string) string {
 		return text
 	}
 	return strings.ReplaceAll(text, secret, "***")
+}
+
+// ensureAppDir returns the app workdir without deleting uploaded source.
+func (s *Service) ensureAppDir(appID string) (string, error) {
+	dir := filepath.Join(s.dataDir, "apps", appID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// promoteStage replaces the current workdir with a fully built staging dir,
+// keeping the previous one as .prev for diagnosis/restore.
+func (s *Service) promoteStage(appID, stageDir string) error {
+	target := filepath.Join(s.dataDir, "apps", appID)
+	prev := target + ".prev"
+	if err := os.RemoveAll(prev); err != nil {
+		return err
+	}
+	if _, err := os.Stat(target); err == nil {
+		if err := os.Rename(target, prev); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(stageDir, target); err != nil {
+		// Best-effort restore so the old release is still on disk.
+		_ = os.Rename(prev, target)
+		return err
+	}
+	return nil
 }
 
 func (s *Service) prepareAppDir(appID string) (string, error) {
