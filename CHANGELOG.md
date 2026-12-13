@@ -2,6 +2,20 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.4] - 2026-12-13
+
+### Fixed
+- **Build/migrate always get a minimal environment.** `runCommand` and
+  `migrateLaravel` use `process.EnvironmentForApp` even when the app has no env
+  vars, so `RAZAD_SECRET_KEY`, `RAZAD_GIT_TOKEN`, and other daemon settings are
+  never inherited by `postinstall`, Composer, or artisan.
+- **Build output is redacted.** The Git token and known daemon secrets are
+  stripped before a deployment row or failure notification is written.
+- **The daemon is non-dumpable.** `PR_SET_DUMPABLE=0` makes
+  `/proc/<daemon>/environ` unreadable to same-UID app code; verified on a live
+  daemon.
+- Added regression tests with a `RAZAD_TEST_SECRET` marker and a token echo.
+
 ## [0.16.3] - 2026-12-13
 
 ### Fixed

@@ -4,6 +4,15 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.4
+
+### Isolasi environment build
+Build dan migrasi Laravel sekarang selalu memakai environment minimal; variabel
+`RAZAD_*` tidak lagi diwarisi. Output build disensor dari token Git dan secret
+daemon. Proses daemon juga di-set non-dumpable sehingga `/proc/<pid>/environ`
+tidak bisa dibaca proses lain dengan UID yang sama. C-1 (app berjalan sebagai
+UID daemon) masih terbuka: `secret.key` dan database tetap bisa dibaca app.
+
 ## v0.16.3
 
 ### Keamanan dan lifecycle
