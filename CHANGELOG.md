@@ -2,6 +2,36 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.3] - 2026-12-13
+
+### Fixed
+- **Delete removes every derived app path.** The workdir, `.prev`, staged
+  releases, generated `appenv/<id>.env`, `appdata/<id>.sqlite`, and logs no
+  longer survive `DELETE /api/v1/apps/{id}`.
+- **Uploads are staged before replacing source.** A corrupt or rejected
+  archive leaves the previous source untouched; extraction happens in a temp
+  directory and is swapped in only after validation.
+- **The shared Git token is operator-only.** `fetchSource` receives the token
+  only when the caller passes the injected operator check; members clone
+  without the operator credential.
+- **Notification channels require an operator.** List/create/update/delete/
+  test now answer `403 operator_required` for ordinary members.
+- **AI settings writes require an org admin.** GET stays member-readable;
+  PUT/PATCH/DELETE answer `403 admin_required` unless the caller is an
+  organization admin/owner.
+- **Process runner state is per process and serialized per app.** A `done`
+  channel replaces the per-name boolean, Start/Stop take a per-app lock, and
+  a stale Wait cannot mark a replacement process as finished.
+- **Race-clean suites.** `systemdeps` no longer shares the password slice with
+  its worker, and `eventbus` tests use atomics.
+
+### Changed
+- `RAZAD_REGISTRATION` fails closed for unknown values (including typos);
+  only `open` or unset enables signup.
+
+### CI
+- Go tests now also run under `-race`.
+
 ## [0.16.2] - 2026-12-13
 
 ### Fixed

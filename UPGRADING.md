@@ -4,6 +4,20 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.3
+
+### Keamanan dan lifecycle
+- Hapus aplikasi sekarang membersihkan workdir, `.prev`, staging, `.env`
+  persisten, SQLite aplikasi, dan log.
+- Upload arsip diekstrak ke direktori sementara; source lama baru diganti
+  setelah arsip valid.
+- Token Git hanya dipakai jika pemanggil lolos pemeriksaan operator.
+- Notifications hanya untuk operator; pengaturan AI hanya bisa diubah admin
+  organisasi.
+- Process runner memakai lock per aplikasi dan status selesai per proses.
+- `RAZAD_REGISTRATION` bernilai tidak dikenal (termasuk salah ketik) berarti
+  registrasi tertutup; hanya `open` atau kosong yang membukanya.
+
 ## v0.16.2
 
 ### Deploy source dan race
@@ -15,9 +29,12 @@ mutex untuk map proses.
 ### Menutup registrasi
 Set `RAZAD_REGISTRATION=closed` pada environment unit (misalnya
 `/etc/razad/git.env`, mode `0600`) untuk menolak `POST /api/v1/auth/register`
-dengan `403 registration_closed`. Akun lama tetap bisa login; user baru harus
-dibuat oleh operator. Default tetap `open` sampai model kepercayaan v1
-ditetapkan.
+dengan `403 registration_closed`. Akun lama tetap bisa login. Di v0.16.2 belum
+ada jalur undangan atau perintah CLI untuk membuat akun baru; tutup registrasi
+hanya setelah semua akun yang dibutuhkan sudah dibuat, atau buka sementara
+untuk mendaftarkan mereka. Hanya nilai `open` (atau variabel kosong) yang
+membuka registrasi; nilai lain, termasuk salah ketik, gagal tertutup. Default
+tetap `open` sampai model kepercayaan v1 ditetapkan.
 
 ## v0.16.1
 
