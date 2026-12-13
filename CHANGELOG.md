@@ -2,6 +2,21 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.5] - 2026-12-13
+
+### Fixed
+- **Git URL validation is shared by Create and Update** and `git clone` now
+  places `--` before the URL. Uploading into a Git-backed app answers
+  `409 upload_git_app` instead of silently replacing source that deploy would
+  overwrite.
+- **Upload limits are enforced end to end**: the handler wraps `/upload` in
+  `http.MaxBytesReader`, and tar/zip extraction caps entries and total
+  uncompressed bytes.
+- **SQLite, log, and data directory modes are tightened**: database and WAL
+  sidecars `0600`, app logs `0600`, data/log roots `0700`.
+- **AI settings for a fresh personal organization** no longer return 403
+  before the first project/app creates the membership row.
+
 ## [0.16.4] - 2026-12-13
 
 ### Fixed

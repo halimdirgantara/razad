@@ -4,6 +4,17 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.5
+
+### Batas input dan permission
+Git URL divalidasi sama di Create/Update; upload ke app Git ditolak `409`.
+Upload dibatasi `MaxBytesReader`, jumlah entri arsip, dan total hasil ekstraksi.
+Database/WAL `0600`, log aplikasi `0600`, direktori data/log `0700`. AI settings
+untuk organisasi personal baru tidak lagi 403 sebelum project pertama dibuat.
+
+Belum selesai: isolasi UID aplikasi (C-1), rollback start gagal, H-3, dan jalur
+undangan.
+
 ## v0.16.4
 
 ### Isolasi environment build
