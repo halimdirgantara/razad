@@ -63,3 +63,16 @@ func TestRegisterClosed(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestRegistrationOpenFailsClosed(t *testing.T) {
+	for _, value := range []string{"", "open", "OPEN", " open "} {
+		if !RegistrationOpen(value) {
+			t.Errorf("RegistrationOpen(%q) = false", value)
+		}
+	}
+	for _, value := range []string{"closed", "close", "0", "false"} {
+		if RegistrationOpen(value) {
+			t.Errorf("RegistrationOpen(%q) = true", value)
+		}
+	}
+}

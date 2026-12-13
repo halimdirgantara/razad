@@ -32,8 +32,19 @@ func NewHandler(svc *Service) *Handler {
 func (h *Handler) SetLimiter(l *Limiter) { h.limiter = l }
 
 // SetRegistrationOpen controls public signup. A closed instance still allows
-// existing accounts and operator-created users; it only refuses this route.
+// existing accounts; it only refuses this route.
 func (h *Handler) SetRegistrationOpen(open bool) { h.registrationOpen = open }
+
+// RegistrationOpen interprets RAZAD_REGISTRATION. Only the explicit "open"
+// value (or unset) enables signup; unknown values fail closed.
+func RegistrationOpen(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "open":
+		return true
+	default:
+		return false
+	}
+}
 
 // kunciLimiter memakai alamat klien, bukan X-Forwarded-For: header itu bisa
 // dipalsukan sehingga batasnya justru mudah dilewati.
