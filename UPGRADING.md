@@ -4,6 +4,13 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.6
+
+### Proxy per organisasi dan Git lokal
+Config proxy memakai nama `<orgID>--<name>.conf`; upstream ke port daemon
+ditolak. URL Git `file://` dan path lokal ditolak di produksi (test memakai opsi
+internal). Validasi `nginx -t` dan reload masih menunggu helper root C-1.
+
 ## v0.16.5
 
 ### Batas input dan permission

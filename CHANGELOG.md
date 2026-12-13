@@ -2,6 +2,20 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.6] - 2026-12-13
+
+### Fixed
+- **Proxy config names are organization-scoped.** Files are now
+  `<orgID>--<name>.conf`, so two organizations can use the same name without
+  overwriting each other; rollback uses the same name.
+- **Proxy upstreams may not target the daemon port.** `SetForbiddenPorts` is
+  wired to `cfg.Port`.
+- **`file://`/local Git URLs are blocked in production.** The test-only
+  `allowLocalGit` field is set only by the Go test setup; there is no env or
+  production flag.
+
+Nginx wrapper validation/reload is still pending the C-1 root helper.
+
 ## [0.16.5] - 2026-12-13
 
 ### Fixed
