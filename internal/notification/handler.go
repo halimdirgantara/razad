@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/razad/razad/internal/api"
+	"github.com/razad/razad/internal/auth"
 )
 
 // Handler exposes notification endpoints.
@@ -34,6 +35,9 @@ type EnabledRequest struct {
 
 // List handles GET /api/v1/notifications.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	if !h.requireOperator(w, r) {
+		return
+	}
 	if r.Method != http.MethodGet {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
 		return
@@ -48,6 +52,9 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 
 // Create handles POST /api/v1/notifications.
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+	if !h.requireOperator(w, r) {
+		return
+	}
 	if r.Method != http.MethodPost {
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
 		return
@@ -76,6 +83,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 // Item handles PATCH, DELETE, and POST /test on one channel.
 func (h *Handler) Item(w http.ResponseWriter, r *http.Request) {
+	if !h.requireOperator(w, r) {
+		return
+	}
 	sisa := strings.TrimPrefix(r.URL.Path, "/api/v1/notifications/")
 	id, aksi, _ := strings.Cut(sisa, "/")
 	if id == "" {
@@ -113,6 +123,14 @@ func (h *Handler) Item(w http.ResponseWriter, r *http.Request) {
 	default:
 		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "unsupported method")
 	}
+}
+
+func (h *Handler) requireOperator(w http.ResponseWriter, r *http.Request) bool {
+	if auth.IsOperator(r) {
+		return true
+	}
+	api.WriteError(w, http.StatusForbidden, "operator_required", "daemon operator authority is required")
+	return false
 }
 
 func (h *Handler) tulisError(w http.ResponseWriter, err error) {
