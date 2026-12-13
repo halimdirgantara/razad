@@ -4,6 +4,38 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.0 — 2026-12-13
+
+Tidak ada migrasi database. Tidak ada variabel lingkungan wajib baru.
+
+### Deploy mandiri
+- Tool asisten `check_deploy` memeriksa repo sebelum deploy: runtime,
+  build/start, versi PHP, ekstensi, tool yang hilang, dan yang akan diunduh.
+- Razad mengunduh Node.js 20 + npm (bila host tidak punya Node 18+) dan
+  `composer.phar` ke `/var/lib/razad/toolchains`, dengan verifikasi checksum.
+- Laravel mendapat `.env` persisten di `/var/lib/razad/appenv`, `APP_KEY`
+  stabil, SQLite di `/var/lib/razad/appdata/<app>.sqlite`, dan migrasi otomatis.
+- Konfirmasi deploy berjalan di latar belakang; cek status app/deployment.
+
+### Dependency sistem
+Buka Settings → System dependencies. Setiap instalasi meminta password sudo
+sekali; password dikirim ke `sudo -S` lewat stdin, tidak disimpan, tidak
+di-log, dan tidak dikembalikan API. Endpoint menolak password dari HTTP remote
+biasa: hanya TLS, loopback, atau jaringan di `RAZAD_TRUSTED_NETWORKS`
+(dipisah koma, mis. `10.0.2.0/24` untuk port-forward VM). Katalog tetap:
+`php`, `php80`, `nodejs`; tidak ada nama paket dari klien.
+
+Untuk Laravel 8, `check_deploy` mengembalikan `install_profile: php80`; deploy
+memakai `/usr/bin/php8.0` bila tersedia, tanpa mengubah default host.
+
+### Repo privat
+`RAZAD_GIT_TOKEN` (scope `repo`) dibaca dari `/etc/razad/git.env` mode `0600`
+(`RAZAD_GIT_TOKEN=...`), dimuat unit lewat `EnvironmentFile=`.
+
+## v0.15.1 — 2026-12-13
+
+Fix deploy repo privat dan start command. Tidak ada migrasi.
+
 ## v0.15.0 — 2026-12-13
 
 Migrasi `0011_ai_org_history`. Tidak ada variabel lingkungan baru.

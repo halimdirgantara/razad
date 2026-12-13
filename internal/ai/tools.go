@@ -21,6 +21,9 @@ type toolDef struct {
 	// Risky tools change what is running: the loop stages them and waits for
 	// the user to confirm in the panel instead of running them inline.
 	Risky bool
+	// Async tools can take minutes (deploy, job run). Confirming them starts a
+	// goroutine and answers immediately, so the panel request does not time out.
+	Async bool
 }
 
 func skema(props map[string]any, wajib ...string) map[string]any {
@@ -145,11 +148,32 @@ func (s *Service) tools(id Identity) []toolDef {
 		},
 		{
 			Spec: ToolSpec{
+				Name:        "check_deploy",
+				Description: "Inspect a repository before deploying: runtime, build/start commands, missing host tools, and what Razad will download automatically. Call this before deploying a repository you have not deployed yet.",
+				Schema:      skema(map[string]any{"app_id": stringProp("Application id")}, "app_id"),
+			},
+			Run: func(ctx context.Context, id Identity, args json.RawMessage) (string, error) {
+				var in struct {
+					AppID string `json:"app_id"`
+				}
+				if err := json.Unmarshal(args, &in); err != nil || in.AppID == "" {
+					return "", errors.New("app_id is required")
+				}
+				hasil, err := s.apps.CheckDeploy(ctx, id.UserID, in.AppID)
+				if err != nil {
+					return "", err
+				}
+				return jason(hasil), nil
+			},
+		},
+		{
+			Spec: ToolSpec{
 				Name:        "deploy_app",
-				Description: "Run the deploy pipeline for an app. Use only when the user explicitly asks to deploy or redeploy. The call returns after the pipeline finishes and may take a while.",
+				Description: "Deploy an app. Staged for confirmation; once confirmed it runs in the background so long builds do not time out. Call check_deploy first for a repository you have not deployed.",
 				Schema:      skema(map[string]any{"app_id": stringProp("Application id")}, "app_id"),
 			},
 			Risky: true,
+			Async: true,
 			Run: func(ctx context.Context, id Identity, args json.RawMessage) (string, error) {
 				var in struct {
 					AppID string `json:"app_id"`
@@ -233,12 +257,13 @@ func (s *Service) tools(id Identity) []toolDef {
 		},
 		{
 			OperatorOnly: true,
+			Risky:        true,
+			Async:        true,
 			Spec: ToolSpec{
 				Name:        "run_job",
 				Description: "Run a background job immediately, e.g. a backup or a disk check the user asks for.",
 				Schema:      skema(map[string]any{"job_id": stringProp("Job id from list_jobs")}, "job_id"),
 			},
-			Risky: true,
 			Run: func(ctx context.Context, id Identity, args json.RawMessage) (string, error) {
 				if err := requireOperator(id); err != nil {
 					return "", err

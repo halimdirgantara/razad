@@ -39,3 +39,14 @@ func TestLoadRejectsMissingConfigFile(t *testing.T) {
 		t.Fatal("a named but missing config file must be an error")
 	}
 }
+
+func TestLoadReadsGitTokenFromEnv(t *testing.T) {
+	t.Setenv("RAZAD_GIT_TOKEN", "ghp_test")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GitToken != "ghp_test" {
+		t.Fatalf("git token env not applied: %q", cfg.GitToken)
+	}
+}

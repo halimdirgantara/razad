@@ -47,6 +47,10 @@ type Config struct {
 
 	// AutoMigrate runs database migrations on startup if true.
 	AutoMigrate bool `json:"auto_migrate" yaml:"auto_migrate"`
+
+	// GitToken authenticates HTTPS clones of private repositories. Keep it in
+	// an EnvironmentFile such as /etc/razad/git.env, not in the YAML.
+	GitToken string `json:"-" yaml:"-"`
 }
 
 // DatabaseConfig holds database connection parameters.
@@ -197,6 +201,9 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("RAZAD_DATA_DIR"); v != "" {
 		c.DataDir = v
+	}
+	if v := os.Getenv("RAZAD_GIT_TOKEN"); v != "" {
+		c.GitToken = v
 	}
 	if v := os.Getenv("RAZAD_DISK_WARN_PERCENT"); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil {

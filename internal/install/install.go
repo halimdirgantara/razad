@@ -101,6 +101,8 @@ Type=simple
 User=%s
 Group=%s
 Environment=RAZAD_CONFIG=%s
+# Optional KEY=VALUE file, mode 0600, for RAZAD_GIT_TOKEN and similar secrets.
+EnvironmentFile=-/etc/razad/git.env
 ExecStart=%s
 WorkingDirectory=%s
 Restart=on-failure

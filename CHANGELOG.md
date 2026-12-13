@@ -2,6 +2,59 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.0] - 2026-12-13
+
+Deploys now provision what the repository needs and can be driven by the
+assistant without timing out.
+
+### Added
+- **`check_deploy` assistant tool**: clones the app repository into a scratch
+  directory and reports runtime, start/build commands, required PHP version and
+  extensions, missing host tools, and what Razad will download automatically.
+  The assistant is instructed to call it before the first deploy and to ask
+  when a system tool (PHP) is missing.
+- **Automatic toolchain download** into `<data>/toolchains`: Node.js 20 with npm
+  (checksum-verified from nodejs.org) when the host has no Node 18+, and
+  `composer.phar` (checksum-verified) for PHP projects. Node is added to the
+  build and app PATH; the host stays untouched.
+- **Laravel bootstrap**: generates a persistent `.env` in `<data>/appenv`, sets
+  `APP_KEY` once and reuses it, points SQLite at `<data>/appdata/<app>.sqlite`
+  outside the workdir, and runs migrations after `composer install`.
+- **System dependencies installer** (operator-only): a closed catalog
+  (`php`, `php80` with the ondrej PPA, `nodejs`) in Settings → System
+  dependencies. Installing asks for the sudo password once; it is written to
+  `sudo -S` stdin for fixed `apt-get`/`add-apt-repository` steps, never stored,
+  logged, or returned. The API only accepts it over TLS, from loopback, or from
+  `RAZAD_TRUSTED_NETWORKS`; installs run one at a time with a pollable log and
+  an audit record. `check_deploy` returns the matching `install_profile`.
+- Apps pinned to a PHP 8.0 lock file use `/usr/bin/php8.0` for composer,
+  migrations, and `artisan serve` even when the host default is newer.
+
+### Changed
+- **Confirmed deploys run in the background.** Confirm returns immediately with
+  "Started in the background" and the pipeline runs detached (15-minute cap),
+  fixing the "Cannot reach the daemon" timeout on long builds. The audit trail
+  records `ai.action.accept` and the final result.
+- Deployment logs name the resolved runtime and report Laravel env/migrations.
+
+### Fixed
+- **Private HTTPS repositories** accept `RAZAD_GIT_TOKEN` (repo scope) from the
+  unit's optional `/etc/razad/git.env`; the token is applied as a git
+  `insteadOf` rewrite only to the clone child and redacted from errors. The
+  installer writes the `EnvironmentFile` line (0600 file).
+- Start/build commands come from the repository's own scripts; a project
+  without `npm start` no longer fails blindly (SvelteKit gets
+  `npm run dev -- --host 0.0.0.0 --port=3000`).
+
+## [0.15.1] - 2026-12-13
+
+### Fixed
+- Private repository deploys failed with `could not read Username for
+  'https://github.com'`; `RAZAD_GIT_TOKEN` now authenticates the clone without
+  putting the token in argv or logs.
+- The runtime detector's `npm start` guess is only used when that script
+  exists; SvelteKit/Vite needs an explicit start command.
+
 ## [0.15.0] - 2026-12-13
 
 Assistant capabilities and safety release: the chat can now create and edit
@@ -437,6 +490,8 @@ First tagged release. The daemon, panel, migrations 0001–0006 and the CLI flag
 - `npm run build`
 - Browser smoke test: login → open AI page / databases page → submit safe action / provision database
 
+[0.16.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.16.0
+[0.15.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.15.1
 [0.15.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.15.0
 [0.14.1]: https://github.com/halimdirgantara/razad/releases/tag/v0.14.1
 [0.14.0]: https://github.com/halimdirgantara/razad/releases/tag/v0.14.0

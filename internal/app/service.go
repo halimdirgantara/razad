@@ -21,6 +21,7 @@ import (
 	"github.com/razad/razad/internal/process"
 	"github.com/razad/razad/internal/requestctx"
 	runtimepkg "github.com/razad/razad/internal/runtime"
+	"github.com/razad/razad/internal/toolchain"
 )
 
 var (
@@ -55,6 +56,8 @@ type LogStreamer interface {
 
 // Service handles app management business logic.
 type Service struct {
+	gitToken     string
+	tools        *toolchain.Manager
 	repo         *Repository
 	proc         process.Runner
 	enc          *crypto.Encrypter
@@ -82,6 +85,13 @@ func (s *Service) SetAuditor(auditor *audit.Service) {
 
 // SetDeployFailureHook registers what to do when a deploy fails. The hook runs
 // in its own goroutine so notifications never delay the deploy response.
+// SetGitToken supplies a token for private HTTPS clones. It is only used as a
+// git URL rewrite so the token never appears in argv or log lines.
+func (s *Service) SetGitToken(token string) { s.gitToken = strings.TrimSpace(token) }
+
+// SetToolchain enables downloading Node.js and Composer into the data dir.
+func (s *Service) SetToolchain(m *toolchain.Manager) { s.tools = m }
+
 func (s *Service) SetDeployFailureHook(f func(appID, appName, deploymentID, message string)) {
 	s.deployFailed = f
 }
@@ -281,23 +291,37 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 		logParts = append(logParts, fmt.Sprintf("Cloned source from %s", app.GitURL))
 	}
 
-	runtimeResult, buildCommand, startCommand, err := s.resolveRuntimeConfig(app, workDir)
-	if err != nil {
-		return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("resolve runtime: %v", err))
-	}
-	if runtimeResult.Name != "" {
-		logParts = append(logParts, fmt.Sprintf("Resolved runtime: %s", runtimeResult.Name))
-	}
 	env, err := s.loadDeployedEnv(appID)
 	if err != nil {
 		return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("load env: %v", err))
 	}
+	buildCommand, startCommand, toolEnv, project, err := s.prepareProject(ctx, appID, workDir, app)
+	if err != nil {
+		return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("prepare: %v", err))
+	}
+	if project.Runtime != "" {
+		logParts = append(logParts, fmt.Sprintf("Resolved runtime: %s", project.Runtime))
+	}
+	if project.HasPackageJSON {
+		logParts = append(logParts, "Detected package.json")
+	}
 
 	if buildCommand != "" {
-		if output, err := s.runCommand(ctx, buildCommand, workDir, env); err != nil {
+		if output, err := s.runCommand(ctx, buildCommand, workDir, mergeEnv(env, toolEnv)); err != nil {
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("build: %v\n%s", err, output))
 		}
 		logParts = append(logParts, fmt.Sprintf("Build succeeded: %s", buildCommand))
+	}
+	if project.HasArtisan {
+		laravelEnv, err := s.bootstrapLaravel(appID, workDir)
+		if err != nil {
+			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("laravel env: %v", err))
+		}
+		env = mergeEnv(env, laravelEnv)
+		if output, err := s.migrateLaravel(ctx, workDir, phpForProject(project.PhpConstraint)); err != nil {
+			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("migrate: %v\n%s", err, output))
+		}
+		logParts = append(logParts, "Laravel env prepared and migrations applied")
 	}
 	if startCommand == "" {
 		return nil, s.failDeployment(appID, deployment.ID, "start: no start command configured")
@@ -312,7 +336,7 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 	}
 
 	slog.Info("deploy: starting app", "app", appID, "cmd", startCommand)
-	if err := s.proc.Start(ctx, appID, startCommand, flattenEnv(env), workDir); err != nil {
+	if err := s.proc.Start(ctx, appID, startCommand, flattenEnv(mergeEnv(env, toolEnv)), workDir); err != nil {
 		return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("start: %v", err))
 	}
 	if err := s.verifyStarted(ctx, appID); err != nil {
@@ -329,6 +353,13 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 
 	updated, _ := s.repo.FindByIDForUser(userID, appID)
 	return updated, nil
+}
+
+func redact(text, secret string) string {
+	if secret == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, secret, "***")
 }
 
 func (s *Service) prepareAppDir(appID string) (string, error) {
@@ -354,9 +385,18 @@ func (s *Service) fetchSource(ctx context.Context, gitURL, workDir string) error
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "git", "clone", "--depth", "1", gitURL, workDir)
+	if s.gitToken != "" && strings.HasPrefix(gitURL, "https://github.com/") {
+		// The rewrite keeps the token out of argv; git reads it from the
+		// environment only for this child process.
+		cmd.Env = append(os.Environ(),
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=url.https://x-access-token:"+s.gitToken+"@github.com/.insteadOf",
+			"GIT_CONFIG_VALUE_0=https://github.com/",
+		)
+	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("git clone failed: %w\n%s", err, string(output))
+		return fmt.Errorf("git clone failed: %w\n%s", err, redact(string(output), s.gitToken))
 	}
 	entries, err := os.ReadDir(workDir)
 	if err != nil {
@@ -412,6 +452,20 @@ func (s *Service) loadDeployedEnv(appID string) (map[string]string, error) {
 		env[item.Key] = string(decrypted)
 	}
 	return env, nil
+}
+
+func mergeEnv(base, extra map[string]string) map[string]string {
+	if len(extra) == 0 {
+		return base
+	}
+	out := make(map[string]string, len(base)+len(extra))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
 }
 
 func flattenEnv(env map[string]string) []string {

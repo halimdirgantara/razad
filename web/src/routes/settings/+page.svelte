@@ -2,6 +2,7 @@
 	import Card from '$lib/components/Card.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import { api } from '$lib/api/client';
+	import { currentUser } from '$lib/stores/auth';
 	import { onMount } from 'svelte';
 
 	type User = { id: string; name: string; email: string };
@@ -21,6 +22,14 @@
 		url?: string;
 		notes?: string;
 		updating: boolean;
+	};
+	type Dependency = { id: string; label: string; description: string; installed: boolean };
+	type DependencyStatus = {
+		running: boolean;
+		profile_id?: string;
+		state: string;
+		log?: string;
+		error?: string;
 	};
 	type SystemInfo = {
 		version: string;
@@ -45,6 +54,12 @@
 	let updateInfo = $state<UpdateInfo | null>(null);
 	let updateBusy = $state(false);
 	let updateMessage = $state('');
+	let deps = $state<Dependency[]>([]);
+	let depStatus = $state<DependencyStatus | null>(null);
+	let depPilih = $state<Dependency | null>(null);
+	let depPassword = $state('');
+	let depBusy = $state(false);
+	let depError = $state('');
 	let memuat = $state(true);
 	let error = $state('');
 	let sukses = $state('');
@@ -100,6 +115,57 @@
 		return agent.slice(0, 40);
 	}
 
+	async function muatDeps() {
+		if (!$currentUser?.is_operator) return;
+		const res = await api.get<{ dependencies: Dependency[] }>('/system/dependencies');
+		if (res.data) deps = res.data.dependencies ?? [];
+		const st = await api.get<DependencyStatus>('/system/dependencies/status');
+		if (st.data) {
+			depStatus = st.data;
+			if (st.data.running) void pantauDep();
+		}
+	}
+
+	function pilihDep(d: Dependency) {
+		depPilih = d;
+		depPassword = '';
+		depError = '';
+	}
+
+	async function pasangDep() {
+		if (!depPilih || !depPassword) return;
+		depBusy = true;
+		depError = '';
+		const res = await api.post<DependencyStatus>('/system/dependencies/install', {
+			profile_id: depPilih.id,
+			password: depPassword
+		});
+		depPassword = '';
+		if (res.error) {
+			depError = res.error.message;
+			depBusy = false;
+			return;
+		}
+		if (res.data) depStatus = res.data;
+		void pantauDep();
+	}
+
+	async function pantauDep() {
+		for (let i = 0; i < 600; i++) {
+			await new Promise((r) => setTimeout(r, 2000));
+			const res = await api.get<DependencyStatus>('/system/dependencies/status');
+			if (res.data) depStatus = res.data;
+			if (!depStatus?.running) {
+				depBusy = false;
+				depPilih = depStatus?.state === 'success' ? null : depPilih;
+				await muatDeps();
+				return;
+			}
+		}
+		depBusy = false;
+		depError = 'The installer is still running; reload this page to see the result.';
+	}
+
 	async function muat() {
 		try {
 			const [p, s, i] = await Promise.all([
@@ -117,6 +183,7 @@
 			if (s.data) sesi = s.data.sessions ?? [];
 			if (i.data) info = i.data;
 			void muatUpdate();
+			void muatDeps();
 		} catch {
 			error = 'Cannot reach the daemon';
 		} finally {
@@ -385,6 +452,52 @@
 			{/if}
 		</Card>
 
+		{#if $currentUser?.is_operator}
+			<Card title="System dependencies">
+				<p class="text-muted meta">
+					Runtimes an app needs but Razad cannot bundle. The root password is passed to
+					<code>sudo</code> once, never stored, and only accepted from loopback or HTTPS.
+				</p>
+				{#each deps as d (d.id)}
+					<div class="dep">
+						<div>
+							<strong>{d.label}</strong>
+							<p class="text-muted meta">{d.description}</p>
+						</div>
+						{#if d.installed}
+							<span class="chip">Installed</span>
+						{:else}
+							<Button variant="ghost" onclick={() => pilihDep(d)} disabled={depBusy}>Install</Button>
+						{/if}
+					</div>
+				{/each}
+				{#if depPilih}
+					<div class="dep-form">
+						<p>Install <strong>{depPilih.label}</strong>. Enter the sudo password for this host.</p>
+						<input
+							type="password"
+							autocomplete="current-password"
+							placeholder="Root password"
+							bind:value={depPassword}
+							disabled={depBusy}
+						/>
+						<div class="aksi">
+							<Button onclick={pasangDep} disabled={depBusy || !depPassword}>
+								{depBusy ? 'Installing…' : 'Install'}
+							</Button>
+							<Button variant="ghost" onclick={() => (depPilih = null)} disabled={depBusy}>
+								Cancel
+							</Button>
+						</div>
+					</div>
+				{/if}
+				{#if depError}<p class="banner error">{depError}</p>{/if}
+				{#if depStatus?.log && depStatus.state !== 'idle'}
+					<pre class="dep-log">{depStatus.log}</pre>
+				{/if}
+			</Card>
+		{/if}
+
 		{#if updateInfo}
 			<Card title="Updates">
 				<dl class="info dua">
@@ -482,6 +595,47 @@
 		width: 100%;
 		font-size: var(--font-size-xs);
 		color: var(--text-secondary);
+	}
+	.dep {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		padding: var(--space-2) 0;
+		border-top: 1px solid var(--border);
+	}
+	.dep p {
+		margin: 0.15rem 0 0;
+	}
+	.chip {
+		font-size: var(--font-size-xs);
+		padding: 0.1rem 0.5rem;
+		border-radius: 999px;
+		border: 1px solid var(--success, #2ea043);
+		color: var(--success, #2ea043);
+		white-space: nowrap;
+	}
+	.dep-form {
+		margin-top: var(--space-3);
+		padding: var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+	}
+	.dep-form p {
+		margin: 0 0 var(--space-2);
+	}
+	.dep-form input {
+		width: 100%;
+		margin-bottom: var(--space-2);
+	}
+	.dep-log {
+		max-height: 16rem;
+		overflow: auto;
+		white-space: pre-wrap;
+		font-size: var(--font-size-xs);
+		background: var(--surface-2, #111);
+		padding: var(--space-2);
+		border-radius: var(--radius-sm);
 	}
 	input {
 		flex: 1;

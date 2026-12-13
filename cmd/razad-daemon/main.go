@@ -48,6 +48,8 @@ import (
 	"github.com/razad/razad/internal/services"
 	"github.com/razad/razad/internal/settings"
 	"github.com/razad/razad/internal/ssl"
+	"github.com/razad/razad/internal/systemdeps"
+	"github.com/razad/razad/internal/toolchain"
 	"github.com/razad/razad/internal/update"
 	websocketpkg "github.com/razad/razad/internal/websocket"
 	"github.com/razad/razad/web"
@@ -206,6 +208,8 @@ func main() {
 	// --- App ---
 	appRepo := app.NewRepository(db)
 	appSvc := app.NewService(appRepo, procRunner, enc, cfg.DataDir)
+	appSvc.SetGitToken(cfg.GitToken)
+	appSvc.SetToolchain(toolchain.New(filepath.Join(cfg.DataDir, "toolchains")))
 	appSvc.SetAuditor(auditSvc)
 	wsHub.SetAuthorization(authSvc, appRepo)
 	appSvc.SetPolicyGuard(policySvc)
@@ -577,6 +581,17 @@ func main() {
 
 	// --- System Routes ---
 	protected.HandleFunc("/api/v1/system/disk", diskHandler.Usage)
+	depsSvc := systemdeps.NewService()
+	depsSvc.SetAuditor(auditSvc)
+	depsHandler := systemdeps.NewHandler(depsSvc)
+	if raw := strings.TrimSpace(os.Getenv("RAZAD_TRUSTED_NETWORKS")); raw != "" {
+		if err := depsHandler.SetTrustedNetworks(strings.Split(raw, ",")); err != nil {
+			slog.Warn("invalid RAZAD_TRUSTED_NETWORKS", "error", err)
+		}
+	}
+	protected.HandleFunc("/api/v1/system/dependencies", depsHandler.List)
+	protected.HandleFunc("/api/v1/system/dependencies/status", depsHandler.Status)
+	protected.HandleFunc("/api/v1/system/dependencies/install", depsHandler.Install)
 
 	// --- Deployment Routes ---
 	protected.HandleFunc("/api/v1/deployments", deploymentHandler.List)

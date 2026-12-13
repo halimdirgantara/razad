@@ -3,6 +3,7 @@ package ai
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -21,14 +22,14 @@ func TestHandlerActionConfirmAndCancel(t *testing.T) {
 		}
 	}
 
-	// Confirm runs the tool with the caller's identity; the ghost app fails.
+	// Deploy is async: confirm accepts it, the pipeline runs in the background.
 	act, err := e.svc.stageAction(Identity{UserID: e.user, OrgID: "org-" + e.user}, deploy, []byte(`{"app_id":"ghost"}`))
 	if err != nil {
 		t.Fatalf("stage deploy: %v", err)
 	}
 	rec := httptest.NewRecorder()
 	h.Action(rec, mintaAI(http.MethodPost, "/api/v1/ai/actions/"+act.ID+"/confirm", "", e.user))
-	if rec.Code != http.StatusUnprocessableEntity {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Started in the background") {
 		t.Fatalf("confirm status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
