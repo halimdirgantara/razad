@@ -81,9 +81,38 @@ func NewService(repo *Repository, proc process.Runner, enc *crypto.Encrypter, da
 	}
 }
 
+// Reconcile marks apps whose row says running but whose runtime process is gone
+// as stopped. It runs once at startup; without it a daemon restart leaves the
+// panel claiming processes that no longer exist.
+func (s *Service) Reconcile(ctx context.Context) {
+	apps, err := s.repo.ListRunningAll()
+	if err != nil {
+		slog.Warn("reconcile: cannot list running apps", "error", err)
+		return
+	}
+	for _, a := range apps {
+		state, err := s.proc.Status(ctx, a.ID)
+		if err == nil && state == process.StateRunning {
+			continue
+		}
+		if err := s.repo.UpdateStatus(a.ID, "stopped"); err != nil {
+			slog.Warn("reconcile: cannot update app", "app", a.ID, "error", err)
+			continue
+		}
+		slog.Info("reconcile: app is not running", "app", a.ID, "state", state, "error", err)
+	}
+}
+
 // SetAuditor attaches an audit recorder to the service.
 func (s *Service) SetAuditor(auditor *audit.Service) {
 	s.audit = auditor
+}
+
+// releaseStarter is implemented by the privileged runner. It imports a built
+// staging directory into an app-owned release instead of asking the daemon to
+// promote it into the shared app tree.
+type releaseStarter interface {
+	StartRelease(ctx context.Context, name, deploymentID, command string, env []string) error
 }
 
 // SetDeployFailureHook registers what to do when a deploy fails. The hook runs
@@ -376,16 +405,26 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 	} else {
 		logParts = append(logParts, "Stopped previous instance")
 	}
+	startedByHelper := false
 	if stageDir != "" {
-		if err := s.promoteStage(appID, stageDir); err != nil {
-			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("promote release: %v", err))
+		if starter, ok := s.proc.(releaseStarter); ok {
+			if err := starter.StartRelease(ctx, appID, deployment.ID, startCommand, flattenEnv(mergeEnv(env, toolEnv))); err != nil {
+				return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("start: %v", err))
+			}
+			startedByHelper = true
+		} else {
+			if err := s.promoteStage(appID, stageDir); err != nil {
+				return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("promote release: %v", err))
+			}
+			workDir = filepath.Join(s.dataDir, "apps", appID)
 		}
-		workDir = filepath.Join(s.dataDir, "apps", appID)
 	}
 
-	slog.Info("deploy: starting app", "app", appID, "cmd", startCommand)
-	if err := s.proc.Start(ctx, appID, startCommand, flattenEnv(mergeEnv(env, toolEnv)), workDir); err != nil {
-		return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("start: %v", err))
+	if !startedByHelper {
+		slog.Info("deploy: starting app", "app", appID, "cmd", startCommand)
+		if err := s.proc.Start(ctx, appID, startCommand, flattenEnv(mergeEnv(env, toolEnv)), workDir); err != nil {
+			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("start: %v", err))
+		}
 	}
 	if err := s.verifyStarted(ctx, appID); err != nil {
 		return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("start verification: %v", err))

@@ -23,23 +23,24 @@ import (
 type Method string
 
 const (
-	MethodPrepare        Method = "prepare"
-	MethodReplaceSource  Method = "replace_source"
-	MethodCreateRelease  Method = "create_release"
-	MethodRunBuild       Method = "run_build"
-	MethodRunBuildLegacy Method = "run_build_legacy"
-	MethodStart          Method = "start"
-	MethodStartCurrent   Method = "start_current"
-	MethodStartLegacy    Method = "start_legacy"
-	MethodStop           Method = "stop"
-	MethodRestart        Method = "restart"
-	MethodStatus         Method = "status"
-	MethodPID            Method = "pid"
-	MethodPromote        Method = "promote"
-	MethodSnapshotData   Method = "snapshot_data"
-	MethodRemove         Method = "remove"
-	MethodMigrate        Method = "migrate"
-	MethodPing           Method = "ping"
+	MethodPrepare         Method = "prepare"
+	MethodReplaceSource   Method = "replace_source"
+	MethodCreateRelease   Method = "create_release"
+	MethodRunBuild        Method = "run_build"
+	MethodRunBuildLegacy  Method = "run_build_legacy"
+	MethodStart           Method = "start"
+	MethodStartCurrent    Method = "start_current"
+	MethodStartLegacy     Method = "start_legacy"
+	MethodStartDeployment Method = "start_deployment"
+	MethodStop            Method = "stop"
+	MethodRestart         Method = "restart"
+	MethodStatus          Method = "status"
+	MethodPID             Method = "pid"
+	MethodPromote         Method = "promote"
+	MethodSnapshotData    Method = "snapshot_data"
+	MethodRemove          Method = "remove"
+	MethodMigrate         Method = "migrate"
+	MethodPing            Method = "ping"
 )
 
 var appIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
@@ -122,6 +123,10 @@ func ValidateRequest(r Request) error {
 	case MethodStartLegacy:
 		if r.Command == "" || r.DeploymentID != "" {
 			return fmt.Errorf("appctl: command is required")
+		}
+	case MethodStartDeployment:
+		if !deploymentIDPattern.MatchString(r.DeploymentID) || r.Command == "" {
+			return fmt.Errorf("appctl: deployment id and command are required")
 		}
 	case MethodStop, MethodRestart, MethodStatus, MethodPID:
 		if r.DeploymentID != "" || r.Command != "" || len(r.Env) > 0 {

@@ -417,6 +417,17 @@ func (r *Repository) ListAllForUser(userID string) ([]domain.App, error) {
 	return scanApps(rows)
 }
 
+// ListRunningAll returns every app whose row still claims to be running.
+// Startup reconciliation uses it; it is not user-scoped by design.
+func (r *Repository) ListRunningAll() ([]domain.App, error) {
+	rows, err := r.db.Query(`SELECT ` + appBareColumns + ` FROM apps WHERE status = 'running'`)
+	if err != nil {
+		return nil, fmt.Errorf("app: list running: %w", err)
+	}
+	defer rows.Close()
+	return scanApps(rows)
+}
+
 // ListByProjectForUser returns all apps in a project if the user can access it.
 func (r *Repository) ListByProjectForUser(userID, projectID string) ([]domain.App, error) {
 	rows, err := r.db.Query(

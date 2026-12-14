@@ -41,6 +41,19 @@ func (r *privilegedRunner) Start(ctx context.Context, name, command string, env 
 	return nil
 }
 
+// StartRelease imports a specific built deployment into an app-owned release
+// and starts it. The daemon passes only the app/deployment IDs and command.
+func (r *privilegedRunner) StartRelease(ctx context.Context, name, deploymentID, command string, env []string) error {
+	_, err := r.client.Call(ctx, appctl.Request{
+		Method: appctl.MethodStartDeployment, AppID: name, DeploymentID: deploymentID,
+		Command: command, Env: envMap(env),
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrStartFailed, err)
+	}
+	return nil
+}
+
 func (r *privilegedRunner) Stop(ctx context.Context, name string) error {
 	_, err := r.client.Call(ctx, appctl.Request{Method: appctl.MethodStop, AppID: name})
 	if err != nil {

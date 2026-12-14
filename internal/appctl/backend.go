@@ -333,6 +333,7 @@ func (b *Backend) Remove(appID string) error {
 			return err
 		}
 	}
+	b.removeNetworkIsolation(context.Background(), appID)
 	return b.Users.Remove(appID)
 }
 
@@ -363,6 +364,8 @@ func (b *Backend) Dispatch(req Request) Response {
 		err = b.StartCurrent(context.Background(), req.AppID, req.Command, req.Env)
 	case MethodStartLegacy:
 		err = b.StartLegacy(context.Background(), req.AppID, req.Command, req.Env)
+	case MethodStartDeployment:
+		err = b.StartDeployment(context.Background(), req.AppID, req.DeploymentID, req.Command, req.Env)
 	case MethodStop:
 		err = b.Stop(context.Background(), req.AppID)
 	case MethodRestart:

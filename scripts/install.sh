@@ -62,7 +62,7 @@ install_dependencies() {
     if command -v apt-get >/dev/null 2>&1; then
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
-        apt-get install -y -qq curl ca-certificates sqlite3 >/dev/null
+        apt-get install -y -qq curl ca-certificates sqlite3 nftables >/dev/null
     elif command -v dnf >/dev/null 2>&1; then
         dnf install -y curl ca-certificates sqlite
     elif command -v yum >/dev/null 2>&1; then

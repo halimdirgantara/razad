@@ -66,6 +66,9 @@ type Config struct {
 // New creates a Runner based on the provided config.
 // Returns a local runner by default.
 func New(cfg Config) Runner {
+	if cfg.Runner == "" && cfg.Socket != "" {
+		return NewPrivileged(cfg.Socket)
+	}
 	if cfg.Runner == "systemd" {
 		return &systemdRunner{}
 	}

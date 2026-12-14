@@ -107,6 +107,9 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 	if err := os.Chmod(logFile, 0o640); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	if err := b.ensureNetworkIsolation(ctx, uid); err != nil {
+		return err
+	}
 	_, _ = b.run(ctx, "", nil, nil, "systemctl", "stop", b.unitName(appID))
 	_, _ = b.run(ctx, "", nil, nil, "systemctl", "reset-failed", b.unitName(appID))
 
@@ -116,6 +119,12 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 		"--uid=" + strconv.Itoa(uid),
 		"--gid=" + strconv.Itoa(gid),
 		"--working-directory=" + b.Paths.current(appID),
+		"--property=CPUAccounting=yes",
+		"--property=CPUQuota=200%",
+		"--property=MemoryAccounting=yes",
+		"--property=MemoryMax=1G",
+		"--property=TasksAccounting=yes",
+		"--property=TasksMax=512",
 		"--property=NoNewPrivileges=yes",
 		"--property=PrivateTmp=yes",
 		"--property=ProtectSystem=strict",
@@ -137,6 +146,62 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 		return err
 	}
 	return nil
+}
+
+// ensureNetworkIsolation drops outbound traffic from the app UID to the daemon
+// port and the app port range. It does not block the app's own listen socket;
+// nftables output hooks see connections made by the app, not its bind.
+func (b *Backend) ensureNetworkIsolation(ctx context.Context, uid int) error {
+	if _, err := b.run(ctx, "", nil, nil, "nft", "list", "table", "inet", "razad"); err != nil {
+		if _, err := b.run(ctx, "", nil, nil, "nft", "add", "table", "inet", "razad"); err != nil {
+			return fmt.Errorf("appctl: nft table: %w", err)
+		}
+		if _, err := b.run(ctx, "", nil, nil, "nft", "add", "chain", "inet", "razad", "output",
+			"{", "type", "filter", "hook", "output", "priority", "0", ";", "policy", "accept", ";", "}"); err != nil {
+			return fmt.Errorf("appctl: nft chain: %w", err)
+		}
+	}
+	out, err := b.run(ctx, "", nil, nil, "nft", "list", "chain", "inet", "razad", "output")
+	if err != nil {
+		return fmt.Errorf("appctl: nft list: %w", err)
+	}
+	for _, rule := range []struct {
+		dport  string
+		marker string
+	}{
+		{"8080", fmt.Sprintf("skuid %d tcp dport 8080", uid)},
+		{"8000-8999", fmt.Sprintf("skuid %d tcp dport 8000-8999", uid)},
+	} {
+		if strings.Contains(out, rule.marker) {
+			continue
+		}
+		if _, err := b.run(ctx, "", nil, nil, "nft", "add", "rule", "inet", "razad", "output",
+			"meta", "skuid", strconv.Itoa(uid), "tcp", "dport", rule.dport, "drop"); err != nil {
+			return fmt.Errorf("appctl: nft rule: %w", err)
+		}
+	}
+	return nil
+}
+
+func (b *Backend) removeNetworkIsolation(ctx context.Context, appID string) {
+	uid, _, err := b.Users.Ensure(appID)
+	if err != nil {
+		return
+	}
+	out, err := b.run(ctx, "", nil, nil, "nft", "-a", "list", "chain", "inet", "razad", "output")
+	if err != nil {
+		return
+	}
+	marker := fmt.Sprintf("skuid %d", uid)
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, marker) && strings.Contains(line, "handle") {
+			idx := strings.LastIndex(line, "handle ")
+			if idx >= 0 {
+				handle := strings.TrimSpace(line[idx+len("handle "):])
+				_, _ = b.run(ctx, "", nil, nil, "nft", "delete", "rule", "inet", "razad", "output", "handle", handle)
+			}
+		}
+	}
 }
 
 func writeEnvFile(path string, env map[string]string) error {
@@ -199,6 +264,38 @@ func (b *Backend) StartLegacy(ctx context.Context, appID, command string, env ma
 		if err := b.Promote(appID, id); err != nil {
 			return err
 		}
+	}
+	return b.StartCurrent(ctx, appID, command, env)
+}
+
+// StartDeployment imports the daemon's built staging directory for a specific
+// deployment into an app-owned release, then starts it. The daemon never
+// promotes source into the app tree itself.
+func (b *Backend) StartDeployment(ctx context.Context, appID, deploymentID, command string, env map[string]string) error {
+	if !deploymentIDPattern.MatchString(deploymentID) {
+		return fmt.Errorf("appctl: invalid deployment id")
+	}
+	src := b.Paths.appDir(appID) + ".stage-" + deploymentID
+	if info, err := os.Lstat(src); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("appctl: staging directory missing")
+	}
+	dst := b.Paths.release(appID, deploymentID)
+	_ = os.RemoveAll(dst)
+	if err := copyTreeOutput(src, dst); err != nil {
+		return err
+	}
+	uid, gid, err := b.Users.Ensure(appID)
+	if err != nil {
+		return err
+	}
+	if err := b.ensureDir(b.Paths.releases(appID), 0o700, uid, gid); err != nil {
+		return err
+	}
+	if err := b.chownTreeAllowSymlinks(dst, uid, gid); err != nil {
+		return err
+	}
+	if err := b.Promote(appID, deploymentID); err != nil {
+		return err
 	}
 	return b.StartCurrent(ctx, appID, command, env)
 }

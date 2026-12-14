@@ -182,7 +182,6 @@ func main() {
 
 	// --- Process Runner ---
 	procRunnerCfg := process.Config{
-		Runner:  "local",
 		DataDir: cfg.DataDir,
 	}
 	if v := os.Getenv("RAZAD_PROCESS_RUNNER"); v == "systemd" || v == "privileged" {
@@ -218,6 +217,7 @@ func main() {
 	// --- App ---
 	appRepo := app.NewRepository(db)
 	appSvc := app.NewService(appRepo, procRunner, enc, cfg.DataDir)
+	appSvc.Reconcile(context.Background())
 	appSvc.SetGitToken(cfg.GitToken)
 	appSvc.SetOperatorCheck(func(userID string) bool {
 		u, err := authRepo.FindByID(userID)

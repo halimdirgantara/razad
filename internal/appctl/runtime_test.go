@@ -108,6 +108,34 @@ func TestStartLegacyImportsWorkdir(t *testing.T) {
 	}
 }
 
+func TestStartDeploymentImportsStage(t *testing.T) {
+	b := newTestBackend(t)
+	if err := b.Prepare(testAppID); err != nil {
+		t.Fatal(err)
+	}
+	dep := "0123456789abcdef0123456789abcdef"
+	stage := b.Paths.appDir(testAppID) + ".stage-" + dep
+	if err := os.MkdirAll(stage, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, "index.js"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.SetExec(func(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
+		return "active", nil
+	})
+	if err := b.StartDeployment(context.Background(), testAppID, dep, "node index.js", nil); err != nil {
+		t.Fatalf("StartDeployment: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(b.Paths.release(testAppID, dep), "index.js")); err != nil || string(data) != "new" {
+		t.Fatalf("release file = %q %v", data, err)
+	}
+	target, err := os.Readlink(b.Paths.current(testAppID))
+	if err != nil || target != filepath.Join("releases", dep) {
+		t.Fatalf("current = %q %v", target, err)
+	}
+}
+
 func TestRunBuildLegacyCopiesArtifactsBack(t *testing.T) {
 	b := newTestBackend(t)
 	if err := b.Prepare(testAppID); err != nil {
