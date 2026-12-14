@@ -230,5 +230,7 @@ jobs:
             razad-daemon_*.tar.gz \
             razad-daemon \
             razad-daemon-linux-arm64 \
+            razad-appctl \
+            razad-appctl-linux-arm64 \
             SHA256SUMS \
             --clobber
