@@ -1,6 +1,7 @@
 package appctl
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +23,7 @@ type Backend struct {
 	Users UserManager
 	Chown func(path string, uid, gid int) error
 	Now   func() time.Time
+	exec  ExecFunc
 }
 
 // NewBackend creates a backend rooted at root.
@@ -339,7 +341,34 @@ func (b *Backend) Dispatch(req Request) Response {
 		}
 	case MethodRemove:
 		err = b.Remove(req.AppID)
-	case MethodStatus, MethodPID, MethodStart, MethodStop, MethodRunBuild, MethodPromote, MethodMigrate, MethodPing:
+	case MethodStart:
+		err = b.Start(context.Background(), req.AppID, req.DeploymentID, req.Command, req.Env)
+	case MethodStop:
+		err = b.Stop(context.Background(), req.AppID)
+	case MethodStatus:
+		state, e := b.Status(context.Background(), req.AppID)
+		if e != nil {
+			err = e
+		} else {
+			return Response{State: state}
+		}
+	case MethodPID:
+		pid, e := b.PID(context.Background(), req.AppID)
+		if e != nil {
+			err = e
+		} else {
+			return Response{PID: pid}
+		}
+	case MethodRunBuild:
+		out, exit, e := b.RunBuild(context.Background(), req.AppID, req.DeploymentID, req.Command, req.Env, time.Duration(req.TimeoutMS)*time.Millisecond)
+		if e != nil {
+			err = e
+		} else {
+			return Response{Output: out, ExitCode: exit}
+		}
+	case MethodPromote:
+		err = b.Promote(req.AppID, req.DeploymentID)
+	case MethodMigrate, MethodPing:
 		err = fmt.Errorf("not implemented in this slice")
 	}
 	if err != nil {

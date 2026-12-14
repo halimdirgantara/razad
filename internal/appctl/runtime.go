@@ -1,0 +1,213 @@
+package appctl
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// ExecFunc runs one command. The root helper uses it for systemctl,
+// systemd-run, and app builds; tests inject a recorder.
+type ExecFunc func(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error)
+
+// SetExec replaces the command executor (tests only).
+func (b *Backend) SetExec(fn ExecFunc) { b.exec = fn }
+
+func defaultExec(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	if cred != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
+	}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func (b *Backend) run(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
+	if b.exec == nil {
+		return defaultExec(ctx, dir, cred, env, name, args...)
+	}
+	return b.exec(ctx, dir, cred, env, name, args...)
+}
+
+func (b *Backend) unitName(appID string) string { return "razad-app-" + appID[:16] }
+
+// Promote atomically points current at a release. The symlink is owned by
+// root; app code cannot replace it.
+func (b *Backend) Promote(appID, deploymentID string) error {
+	if !appIDPattern.MatchString(appID) || !deploymentIDPattern.MatchString(deploymentID) {
+		return fmt.Errorf("appctl: invalid id")
+	}
+	release := b.Paths.release(appID, deploymentID)
+	info, err := os.Lstat(release)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("appctl: release does not exist")
+	}
+	current := b.Paths.current(appID)
+	tmp := current + ".new"
+	_ = os.Remove(tmp)
+	if err := os.Symlink(filepath.Join("releases", deploymentID), tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, current); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Start launches the app from current through a transient systemd unit.
+func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string, env map[string]string) error {
+	if b.exec == nil {
+		b.exec = defaultExec
+	}
+	if !appIDPattern.MatchString(appID) || !deploymentIDPattern.MatchString(deploymentID) {
+		return fmt.Errorf("appctl: invalid id")
+	}
+	uid, gid, err := b.Users.Ensure(appID)
+	if err != nil {
+		return err
+	}
+	release := b.Paths.release(appID, deploymentID)
+	if info, err := os.Lstat(release); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("appctl: release does not exist")
+	}
+	if err := b.Promote(appID, deploymentID); err != nil {
+		return err
+	}
+	envFile := b.Paths.envFile(appID)
+	if err := os.MkdirAll(filepath.Dir(envFile), 0o700); err != nil {
+		return err
+	}
+	if err := writeEnvFile(envFile, env); err != nil {
+		return err
+	}
+	logDir := b.Paths.logDir(appID)
+	if err := os.MkdirAll(logDir, 0o750); err != nil {
+		return err
+	}
+	logFile := b.Paths.logFile(appID)
+	if err := os.Chmod(logFile, 0o640); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	_, _ = b.run(ctx, "", nil, nil, "systemctl", "stop", b.unitName(appID))
+
+	args := []string{
+		"--unit=" + b.unitName(appID),
+		"--uid=" + strconv.Itoa(uid),
+		"--gid=" + strconv.Itoa(gid),
+		"--working-directory=" + b.Paths.current(appID),
+		"--property=NoNewPrivileges=yes",
+		"--property=PrivateTmp=yes",
+		"--property=ProtectSystem=strict",
+		"--property=ProtectHome=yes",
+		"--property=RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX",
+		"--property=EnvironmentFile=" + envFile,
+		"--property=StandardOutput=append:" + logFile,
+		"--property=StandardError=append:" + logFile,
+		"--property=ReadWritePaths=" + strings.Join([]string{
+			b.Paths.appDir(appID), b.Paths.tmpDir(appID), b.Paths.appData(appID),
+		}, " "),
+		"/bin/sh", "-lc", command,
+	}
+	if _, err := b.run(ctx, "", nil, nil, "systemd-run", args...); err != nil {
+		return err
+	}
+	return nil
+}
+
+func writeEnvFile(path string, env map[string]string) error {
+	keys := make([]string, 0, len(env))
+	for key := range env {
+		if strings.HasPrefix(key, "RAZAD_") || strings.ContainsAny(key, " =\n\t") {
+			continue
+		}
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, key := range keys {
+		value := strings.ReplaceAll(env[key], "'", "'\\''")
+		fmt.Fprintf(&b, "%s='%s'\n", key, value)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(b.String()); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// Stop stops the app unit.
+func (b *Backend) Stop(ctx context.Context, appID string) error {
+	if !appIDPattern.MatchString(appID) {
+		return fmt.Errorf("appctl: invalid app id")
+	}
+	_, err := b.run(ctx, "", nil, nil, "systemctl", "stop", b.unitName(appID))
+	return err
+}
+
+// Status returns systemd's active state.
+func (b *Backend) Status(ctx context.Context, appID string) (string, error) {
+	if !appIDPattern.MatchString(appID) {
+		return "", fmt.Errorf("appctl: invalid app id")
+	}
+	out, err := b.run(ctx, "", nil, nil, "systemctl", "is-active", b.unitName(appID))
+	state := strings.TrimSpace(out)
+	if state == "" && err != nil {
+		return "unknown", err
+	}
+	return state, nil
+}
+
+// PID returns systemd's MainPID.
+func (b *Backend) PID(ctx context.Context, appID string) (int, error) {
+	out, err := b.run(ctx, "", nil, nil, "systemctl", "show", "-p", "MainPID", "--value", b.unitName(appID))
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(out))
+}
+
+// RunBuild executes a build command as the app user inside a release. It does
+// not use systemd-run; the helper is root and drops credentials for this child.
+func (b *Backend) RunBuild(ctx context.Context, appID, deploymentID, command string, env map[string]string, timeout time.Duration) (string, int, error) {
+	uid, gid, err := b.Users.Ensure(appID)
+	if err != nil {
+		return "", -1, err
+	}
+	release := b.Paths.release(appID, deploymentID)
+	if info, err := os.Lstat(release); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", -1, fmt.Errorf("appctl: release does not exist")
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var envList []string
+	for key, value := range env {
+		if strings.HasPrefix(key, "RAZAD_") {
+			continue
+		}
+		envList = append(envList, key+"="+value)
+	}
+	envList = append(envList, "HOME="+release, "PWD="+release)
+	cred := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+	out, runErr := b.run(ctx, release, cred, envList, "/bin/sh", "-lc", command)
+	exit := 0
+	if runErr != nil {
+		exit = 1
+		if ctx.Err() == context.DeadlineExceeded {
+			return out, -1, fmt.Errorf("appctl: build timed out")
+		}
+	}
+	return out, exit, nil
+}

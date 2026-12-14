@@ -1,0 +1,71 @@
+package appctl
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestPromoteAndStartUseFixedPaths(t *testing.T) {
+	b := newTestBackend(t)
+	if err := b.Prepare(testAppID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.CreateRelease(testAppID, testDeploymentID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Promote(testAppID, testDeploymentID); err != nil {
+		t.Fatalf("Promote: %v", err)
+	}
+	target, err := os.Readlink(b.Paths.current(testAppID))
+	if err != nil || target != filepath.Join("releases", testDeploymentID) {
+		t.Fatalf("current = %q %v", target, err)
+	}
+
+	var calls [][]string
+	b.SetExec(func(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
+		calls = append(calls, append([]string{name}, args...))
+		return "active", nil
+	})
+	if err := b.Start(context.Background(), testAppID, testDeploymentID, "node server.js", map[string]string{"APP_ENV": "test"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("calls = %v", calls)
+	}
+	run := strings.Join(calls[1], " ")
+	for _, want := range []string{"--uid=200001", "--gid=200001", "--working-directory=" + b.Paths.current(testAppID), "EnvironmentFile=" + b.Paths.envFile(testAppID), "/bin/sh -lc node server.js"} {
+		if !strings.Contains(run, want) {
+			t.Fatalf("systemd-run missing %q: %s", want, run)
+		}
+	}
+	if data, err := os.ReadFile(b.Paths.envFile(testAppID)); err != nil || !strings.Contains(string(data), "APP_ENV='test'") {
+		t.Fatalf("env file = %q %v", data, err)
+	}
+}
+
+func TestRunBuildDropsCredentials(t *testing.T) {
+	b := newTestBackend(t)
+	if err := b.Prepare(testAppID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.CreateRelease(testAppID, testDeploymentID); err != nil {
+		t.Fatal(err)
+	}
+	var got *syscall.Credential
+	b.SetExec(func(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
+		got = cred
+		return "built", nil
+	})
+	out, exit, err := b.RunBuild(context.Background(), testAppID, testDeploymentID, "npm run build", nil, time.Minute)
+	if err != nil || exit != 0 || out != "built" {
+		t.Fatalf("RunBuild = %q %d %v", out, exit, err)
+	}
+	if got == nil || got.Uid != 200001 || got.Gid != 200001 {
+		t.Fatalf("credential = %+v", got)
+	}
+}

@@ -163,6 +163,7 @@ func (p Paths) release(appID, deploymentID string) string {
 	return filepath.Join(p.releases(appID), deploymentID)
 }
 func (p Paths) shared(appID string) string      { return filepath.Join(p.appDir(appID), "shared") }
+func (p Paths) current(appID string) string     { return filepath.Join(p.appDir(appID), "current") }
 func (p Paths) appData(appID string) string     { return filepath.Join(p.root, "appdata", appID+".sqlite") }
 func (p Paths) logDir(appID string) string      { return filepath.Join(p.root, "logs", appID) }
 func (p Paths) logFile(appID string) string     { return filepath.Join(p.logDir(appID), "output.log") }
