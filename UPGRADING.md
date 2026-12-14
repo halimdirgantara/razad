@@ -4,6 +4,12 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.11
+
+### Jembatan workdir lama
+Runner privileged mengimpor `apps/<id>` ke release milik app user sebelum start.
+Build/migrate masih berjalan sebagai user daemon; ini bukan C-1 penuh.
+
 ## v0.16.10
 
 ### Privileged runner (belum default)

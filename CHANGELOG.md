@@ -2,6 +2,20 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.11] - 2026-12-14
+
+### Added
+- **Legacy workdir bridge for the privileged runner.** On start, `appctl`
+  imports `apps/<id>` into an app-owned release (excluding `releases/`,
+  `shared/`, `current`), chowns it and the app SQLite files to the app UID,
+  points `current` at it, and starts through systemd. The daemon keeps its
+  existing build pipeline, but the running app no longer shares the daemon UID.
+- `privilegedRunner` now uses this bridge, so it can start apps produced by the
+  current deploy pipeline.
+
+Runtime isolation is not full C-1: builds and migrations still run as the
+daemon user, and loopback/CPU limits are not enforced yet.
+
 ## [0.16.10] - 2026-12-14
 
 ### Added
