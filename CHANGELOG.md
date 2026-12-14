@@ -2,6 +2,26 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.16] - 2026-12-14
+
+### Added
+- **Nginx apply is validated and reloaded through the root helper.** `proxy_apply`
+  writes the candidate, tests a temporary `events {} http { include ...; }`
+  wrapper with `nginx -t`, promotes atomically, reloads nginx, and restores the
+  previous enabled config if reload fails. `proxy_rollback` does the same for
+  the backup.
+- **HTTPS enforcement for non-loopback clients.** Cleartext API requests get
+  `426 https_required`; browser requests redirect to HTTPS. Loopback and
+  `RAZAD_TRUSTED_NETWORKS` stay usable for a local reverse proxy.
+- **Security headers** on every response: CSP, `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy`, and HSTS on HTTPS.
+
+### Notes
+The panel still stores its bearer token in `localStorage`; moving it to an
+HttpOnly cookie needs a CSRF token and login/session changes, so it is not part
+of this release. CSP plus the stricter headers are the interim mitigation.
+
 ## [0.16.15] - 2026-12-14
 
 ### Added

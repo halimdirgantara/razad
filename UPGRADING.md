@@ -4,6 +4,14 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.16
+
+Helper harus diperbarui bersama daemon. `proxy_apply`/`proxy_rollback` memakai
+`/etc/nginx`, menguji wrapper sementara dengan `nginx -t`, lalu reload. Request
+HTTP dari non-loopback sekarang ditolak (`426`) atau dialihkan ke HTTPS;
+tambahkan reverse proxy TLS di loopback. `RAZAD_TRUSTED_NETWORKS` tetap
+diizinkan untuk cleartext (misalnya QEMU 10.0.2.0/24).
+
 ## v0.16.15
 
 Helper harus diperbarui bersama daemon. Helper memasang aturan nftables per UID
