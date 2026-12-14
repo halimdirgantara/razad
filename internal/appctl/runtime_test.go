@@ -34,10 +34,15 @@ func TestPromoteAndStartUseFixedPaths(t *testing.T) {
 	if err := b.Start(context.Background(), testAppID, testDeploymentID, "node server.js", map[string]string{"APP_ENV": "test"}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if len(calls) != 2 {
-		t.Fatalf("calls = %v", calls)
+	var run string
+	for _, call := range calls {
+		if call[0] == "systemd-run" {
+			run = strings.Join(call, " ")
+		}
 	}
-	run := strings.Join(calls[1], " ")
+	if run == "" {
+		t.Fatalf("no systemd-run call: %v", calls)
+	}
 	for _, want := range []string{"--uid=200001", "--gid=200001", "--working-directory=" + b.Paths.current(testAppID), "EnvironmentFile=" + b.Paths.envFile(testAppID), "/bin/sh -lc node server.js"} {
 		if !strings.Contains(run, want) {
 			t.Fatalf("systemd-run missing %q: %s", want, run)
@@ -92,6 +97,10 @@ func TestStartLegacyImportsWorkdir(t *testing.T) {
 	id := legacyReleaseID(testAppID)
 	if _, err := os.Stat(filepath.Join(b.Paths.release(testAppID, id), "server.js")); err != nil {
 		t.Fatalf("release missing: %v", err)
+	}
+	// A second start must tolerate the existing current symlink.
+	if err := b.StartLegacy(context.Background(), testAppID, "node server.js", nil); err != nil {
+		t.Fatalf("second StartLegacy: %v", err)
 	}
 	target, err := os.Readlink(b.Paths.current(testAppID))
 	if err != nil || target != filepath.Join("releases", id) {

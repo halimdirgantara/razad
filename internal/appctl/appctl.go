@@ -11,8 +11,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -244,6 +246,14 @@ func ServeUnix(ctx context.Context, socket string, handle func(Request) Response
 		return err
 	}
 	defer ln.Close()
+	// systemd's SocketGroup is lost when the helper recreates the socket in
+	// ServeUnix; apply the group/mode here so the daemon can connect.
+	_ = os.Chmod(socket, 0o660)
+	if group, err := user.LookupGroup("razad"); err == nil {
+		if gid, err := strconv.Atoi(group.Gid); err == nil {
+			_ = os.Chown(socket, -1, gid)
+		}
+	}
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()

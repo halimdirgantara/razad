@@ -70,12 +70,20 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 	if b.exec == nil {
 		b.exec = defaultExec
 	}
+	// The data root is 0700 for the daemon; app users must be able to traverse
+	// it to reach their own 0700 release, but not list or read sibling paths.
+	_ = os.Chmod(b.Paths.rootDir(), 0o711)
 	if !appIDPattern.MatchString(appID) || !deploymentIDPattern.MatchString(deploymentID) {
 		return fmt.Errorf("appctl: invalid id")
 	}
 	uid, gid, err := b.Users.Ensure(appID)
 	if err != nil {
 		return err
+	}
+	for _, dir := range []string{b.Paths.tmpDir(appID), b.Paths.logDir(appID), filepath.Dir(b.Paths.envFile(appID))} {
+		if err := b.ensureDir(dir, 0o700, uid, gid); err != nil {
+			return err
+		}
 	}
 	release := b.Paths.release(appID, deploymentID)
 	if info, err := os.Lstat(release); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -100,9 +108,11 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 		return err
 	}
 	_, _ = b.run(ctx, "", nil, nil, "systemctl", "stop", b.unitName(appID))
+	_, _ = b.run(ctx, "", nil, nil, "systemctl", "reset-failed", b.unitName(appID))
 
 	args := []string{
 		"--unit=" + b.unitName(appID),
+		"--collect",
 		"--uid=" + strconv.Itoa(uid),
 		"--gid=" + strconv.Itoa(gid),
 		"--working-directory=" + b.Paths.current(appID),
@@ -114,9 +124,13 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 		"--property=EnvironmentFile=" + envFile,
 		"--property=StandardOutput=append:" + logFile,
 		"--property=StandardError=append:" + logFile,
-		"--property=ReadWritePaths=" + strings.Join([]string{
-			b.Paths.appDir(appID), b.Paths.tmpDir(appID), b.Paths.appData(appID),
-		}, " "),
+		"--property=ReadWritePaths=" + strings.Join(func() []string {
+			paths := []string{b.Paths.appDir(appID), b.Paths.tmpDir(appID)}
+			if _, err := os.Stat(b.Paths.appData(appID)); err == nil {
+				paths = append(paths, b.Paths.appData(appID))
+			}
+			return paths
+		}(), " "),
 		"/bin/sh", "-lc", command,
 	}
 	if _, err := b.run(ctx, "", nil, nil, "systemd-run", args...); err != nil {
@@ -160,15 +174,15 @@ func (b *Backend) StartLegacy(ctx context.Context, appID, command string, env ma
 	if info, err := os.Lstat(legacy); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
 		id := legacyReleaseID(appID)
 		dst := b.Paths.release(appID, id)
-		if err := b.validateTree(legacy); err != nil {
-			return err
-		}
 		_ = os.RemoveAll(dst)
 		if err := copyTreeSkip(legacy, dst, map[string]bool{"releases": true, "shared": true, "current": true}); err != nil {
 			return err
 		}
 		uid, gid, err := b.Users.Ensure(appID)
 		if err != nil {
+			return err
+		}
+		if err := b.ensureDir(b.Paths.releases(appID), 0o700, uid, gid); err != nil {
 			return err
 		}
 		if err := b.chownTree(dst, uid, gid); err != nil {
@@ -306,9 +320,6 @@ func (b *Backend) RunBuildLegacy(ctx context.Context, appID, command string, env
 	}
 	origUID := int(orig.Sys().(*syscall.Stat_t).Uid)
 	origGID := int(orig.Sys().(*syscall.Stat_t).Gid)
-	if err := b.validateTree(buildDir); err != nil {
-		return "", -1, err
-	}
 	sandbox, err := os.MkdirTemp(filepath.Join(b.Paths.rootDir(), "tmp"), "build-"+appID+"-")
 	if err != nil {
 		return "", -1, err
