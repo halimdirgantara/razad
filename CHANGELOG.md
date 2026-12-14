@@ -2,6 +2,18 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.10] - 2026-12-14
+
+### Added
+- **`privilegedRunner`** maps the process.Runner lifecycle to appctl:
+  start-current, stop, restart, status, and PID. It is selected only with
+  `RAZAD_PROCESS_RUNNER=privileged` and `RAZAD_APPCTL_SOCKET`.
+- appctl now supports `start_current` and `restart`.
+
+The deploy pipeline still writes the legacy `apps/<id>` layout, so the
+privileged runner is not the default and must not be enabled until upload,
+clone, release creation, and build move to appctl.
+
 ## [0.16.9] - 2026-12-14
 
 ### Added
