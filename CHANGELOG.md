@@ -2,6 +2,21 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.13] - 2026-12-14
+
+### Added
+- **Isolated build and migrate with the privileged runner.** `runCommandFor`
+  and `migrateLaravelFor` delegate to appctl when the runner supports it. The
+  helper copies `apps/<id>` (or the single `.stage-<deploymentID>`) into an
+  app-owned sandbox, runs the command as that UID, and copies artifacts back.
+  Relative symlinks from npm are preserved; absolute or escaping links are
+  rejected.
+- Stage builds write artifacts back to the stage, so Git deploys still promote
+  the built directory after the build.
+
+Clone/upload and final promotion still run as the daemon, network/CPU limits
+are absent, and the privileged runner is not the default. C-1 remains partial.
+
 ## [0.16.12] - 2026-12-14
 
 ### Added

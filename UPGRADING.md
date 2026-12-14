@@ -4,6 +4,13 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.13
+
+### Build/migrate terisolasi
+Dengan runner privileged, build dan migrate berjalan di salinan milik app user;
+hasil disalin balik ke workdir/stage. Clone/upload dan promosi masih user daemon.
+Network/CPU limit belum ada.
+
 ## v0.16.12
 
 ### Helper saat instalasi
