@@ -19,11 +19,12 @@ type UserManager interface {
 // Backend performs fixed-root filesystem work. Chown is injectable so unit
 // tests can run without root; production uses Lchown.
 type Backend struct {
-	Paths Paths
-	Users UserManager
-	Chown func(path string, uid, gid int) error
-	Now   func() time.Time
-	exec  ExecFunc
+	Paths    Paths
+	Users    UserManager
+	NginxDir string
+	Chown    func(path string, uid, gid int) error
+	Now      func() time.Time
+	exec     ExecFunc
 }
 
 // NewBackend creates a backend rooted at root.

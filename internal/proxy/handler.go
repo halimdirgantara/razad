@@ -115,7 +115,7 @@ func (h *Handler) Apply(w http.ResponseWriter, r *http.Request) {
 		TLS:          req.TLS,
 		BodyLimitMB:  req.BodyLimitMB,
 	}
-	if err := h.svc.Apply(binding); err != nil {
+	if err := h.svc.ApplyContext(r.Context(), binding); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "apply_failed", err.Error())
 		return
 	}
@@ -171,7 +171,7 @@ func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 		TLS:          req.TLS,
 		BodyLimitMB:  req.BodyLimitMB,
 	}
-	if err := h.svc.Rollback(binding); err != nil {
+	if err := h.svc.RollbackContext(r.Context(), binding); err != nil {
 		api.WriteError(w, http.StatusBadRequest, "rollback_failed", err.Error())
 		return
 	}

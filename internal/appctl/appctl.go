@@ -40,11 +40,14 @@ const (
 	MethodSnapshotData    Method = "snapshot_data"
 	MethodRemove          Method = "remove"
 	MethodMigrate         Method = "migrate"
+	MethodProxyApply      Method = "proxy_apply"
+	MethodProxyRollback   Method = "proxy_rollback"
 	MethodPing            Method = "ping"
 )
 
 var appIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var deploymentIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
+var stemPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}(--[a-z0-9][a-z0-9-]{0,62})?$`)
 
 // Request is the complete wire surface. There is deliberately no path field.
 type Request struct {
@@ -52,6 +55,8 @@ type Request struct {
 	AppID        string            `json:"app_id"`
 	DeploymentID string            `json:"deployment_id,omitempty"`
 	Command      string            `json:"command,omitempty"`
+	Stem         string            `json:"stem,omitempty"`
+	Config       string            `json:"config,omitempty"`
 	Env          map[string]string `json:"env,omitempty"`
 	TimeoutMS    int               `json:"timeout_ms,omitempty"`
 }
@@ -132,11 +137,19 @@ func ValidateRequest(r Request) error {
 		if r.DeploymentID != "" || r.Command != "" || len(r.Env) > 0 {
 			return fmt.Errorf("appctl: unexpected payload for %s", r.Method)
 		}
+	case MethodProxyApply:
+		if !stemPattern.MatchString(r.Stem) || r.Config == "" || len(r.Config) > 128*1024 {
+			return fmt.Errorf("appctl: invalid proxy config")
+		}
+	case MethodProxyRollback:
+		if !stemPattern.MatchString(r.Stem) {
+			return fmt.Errorf("appctl: invalid proxy stem")
+		}
 	case MethodPing:
 	default:
 		return fmt.Errorf("appctl: unknown method %q", r.Method)
 	}
-	if !appIDPattern.MatchString(r.AppID) {
+	if r.Method != MethodProxyApply && r.Method != MethodProxyRollback && !appIDPattern.MatchString(r.AppID) {
 		return fmt.Errorf("appctl: invalid app id")
 	}
 	for key, value := range r.Env {
@@ -215,6 +228,18 @@ func NewClient(socket string) *Client {
 func (c *Client) SetDialer(dial func(context.Context, string) (net.Conn, error)) { c.dial = dial }
 
 // Call sends one request and decodes one response.
+// ApplyProxy asks the root helper to validate, promote, and reload an nginx site.
+func (c *Client) ApplyProxy(ctx context.Context, stem, config string) error {
+	_, err := c.Call(ctx, Request{Method: MethodProxyApply, Stem: stem, Config: config})
+	return err
+}
+
+// RollbackProxy asks the root helper to restore the last nginx backup.
+func (c *Client) RollbackProxy(ctx context.Context, stem string) error {
+	_, err := c.Call(ctx, Request{Method: MethodProxyRollback, Stem: stem})
+	return err
+}
+
 func (c *Client) Call(ctx context.Context, req Request) (Response, error) {
 	if err := ValidateRequest(req); err != nil {
 		return Response{}, err

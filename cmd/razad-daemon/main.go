@@ -24,6 +24,7 @@ import (
 	"github.com/razad/razad/internal/ai"
 	"github.com/razad/razad/internal/api"
 	"github.com/razad/razad/internal/app"
+	"github.com/razad/razad/internal/appctl"
 	"github.com/razad/razad/internal/audit"
 	"github.com/razad/razad/internal/auth"
 	"github.com/razad/razad/internal/backup"
@@ -242,6 +243,9 @@ func main() {
 	// --- Proxy ---
 	proxySvc := proxy.NewService(filepath.Join(cfg.DataDir, "nginx"))
 	proxySvc.SetForbiddenPorts(cfg.Port)
+	if socket := os.Getenv("RAZAD_APPCTL_SOCKET"); socket != "" {
+		proxySvc.SetHelper(appctl.NewClient(socket))
+	}
 	proxyHandler := proxy.NewHandler(proxySvc, auditSvc)
 
 	// --- SSL ---
@@ -687,7 +691,7 @@ func main() {
 	addr := net.JoinHostPort(cfg.Host, fmt.Sprintf("%d", cfg.Port))
 	srv := &http.Server{
 		Addr:         addr,
-		Handler:      router,
+		Handler:      securityHeaders(enforceHTTPS(router)),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -1006,6 +1010,55 @@ func isEnvKeyPath(path string) bool {
 	rest := strings.TrimPrefix(path, prefix)
 	parts := strings.Split(rest, "/")
 	return len(parts) == 3 && parts[1] == "env" && parts[2] != ""
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// enforceHTTPS refuses cleartext requests from non-loopback clients. A local
+// reverse proxy terminates TLS and reaches the daemon over loopback.
+func enforceHTTPS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		ip := net.ParseIP(host)
+		local := err == nil && ip != nil && (ip.IsLoopback() || trustedCleartext(ip))
+		if r.TLS != nil || (local && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if local {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			api.WriteError(w, http.StatusUpgradeRequired, "https_required", "use HTTPS")
+			return
+		}
+		http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusPermanentRedirect)
+	})
+}
+
+func trustedCleartext(ip net.IP) bool {
+	raw := strings.TrimSpace(os.Getenv("RAZAD_TRUSTED_NETWORKS"))
+	for _, item := range strings.Split(raw, ",") {
+		_, network, err := net.ParseCIDR(strings.TrimSpace(item))
+		if err == nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func spaFallbackHandler(embedFS fs.FS) http.Handler {

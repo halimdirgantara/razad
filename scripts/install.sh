@@ -171,7 +171,7 @@ After=razad-appctl.socket
 
 [Service]
 Type=simple
-ExecStart=${APPCTL_BIN} -root ${DATA_DIR} -socket ${APPCTL_SOCKET}
+ExecStart=${APPCTL_BIN} -root ${DATA_DIR} -socket ${APPCTL_SOCKET} -nginx /etc/nginx
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=no

@@ -15,6 +15,7 @@ import (
 func main() {
 	root := flag.String("root", "/var/lib/razad", "fixed data root; must match RAZAD_DATA_DIR")
 	socket := flag.String("socket", "/run/razad/appctl.sock", "root-owned Unix socket")
+	nginxDir := flag.String("nginx", "/etc/nginx", "nginx configuration root")
 	flag.Parse()
 
 	if os.Geteuid() != 0 {
@@ -31,6 +32,7 @@ func main() {
 		slog.Error("initialize backend", "error", err)
 		os.Exit(1)
 	}
+	backend.NginxDir = *nginxDir
 	if err := os.MkdirAll(filepath.Dir(*socket), 0o755); err != nil {
 		slog.Error("create socket directory", "error", err)
 		os.Exit(1)

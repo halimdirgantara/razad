@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -25,7 +26,16 @@ type Binding struct {
 type Service struct {
 	baseDir       string
 	forbiddenPort map[int]bool
+	helper        NginxHelper
 }
+
+// NginxHelper is implemented by the root appctl client.
+type NginxHelper interface {
+	ApplyProxy(ctx context.Context, stem, config string) error
+	RollbackProxy(ctx context.Context, stem string) error
+}
+
+func (s *Service) SetHelper(h NginxHelper) { s.helper = h }
 
 // NewService creates a proxy service rooted at baseDir.
 func NewService(baseDir string) *Service {
@@ -161,6 +171,30 @@ func (s *Service) WriteCandidate(binding Binding) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// ApplyContext validates, promotes, and reloads through the root helper when
+// configured, falling back to local files for tests and development.
+func (s *Service) ApplyContext(ctx context.Context, binding Binding) error {
+	if s.helper == nil {
+		return s.Apply(binding)
+	}
+	cfg, err := s.Render(binding)
+	if err != nil {
+		return err
+	}
+	return s.helper.ApplyProxy(ctx, binding.configStem(), cfg)
+}
+
+// RollbackContext restores the last good config through the helper.
+func (s *Service) RollbackContext(ctx context.Context, binding Binding) error {
+	if s.helper == nil {
+		return s.Rollback(binding)
+	}
+	if err := s.Validate(binding); err != nil {
+		return err
+	}
+	return s.helper.RollbackProxy(ctx, binding.configStem())
 }
 
 // Apply promotes the candidate config to the enabled site path and keeps a backup.
