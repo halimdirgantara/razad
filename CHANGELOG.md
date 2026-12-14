@@ -2,6 +2,12 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.21] - 2026-12-15
+
+### Fixed
+- Include the appctl round-trip peer hook in the repository so CI runs the
+  `SO_PEERCRED`-gated test with a non-root runner.
+
 ## [0.16.20] - 2026-12-15
 
 ### Security
