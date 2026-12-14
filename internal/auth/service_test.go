@@ -321,7 +321,17 @@ func TestPendingRegistrationRequiresApproval(t *testing.T) {
 	if err := svc.ApproveUser(u.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Login("pending@example.com", "password123", ClientInfo{}); err != nil {
+	resp, err := svc.Login("pending@example.com", "password123", ClientInfo{})
+	if err != nil {
 		t.Fatalf("approved login: %v", err)
+	}
+	if err := svc.RejectUser(u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Login("pending@example.com", "password123", ClientInfo{}); err != ErrAccountInactive {
+		t.Fatalf("rejected login err = %v, want ErrAccountInactive", err)
+	}
+	if _, err := svc.ValidateSession(resp.Token); err != ErrSessionNotFound {
+		t.Fatalf("old token err = %v, want ErrSessionNotFound", err)
 	}
 }

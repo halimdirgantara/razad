@@ -134,6 +134,10 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "account_pending", "account is waiting for operator approval")
 			return
 		}
+		if err == ErrAccountInactive {
+			writeError(w, http.StatusForbidden, "account_inactive", "account is not active")
+			return
+		}
 		h.limiter.Fail(kunci)
 		h.ipLimiter.Fail(kunciIP)
 		writeError(w, http.StatusUnauthorized, "auth_failed", "invalid email or password")

@@ -20,6 +20,7 @@ var (
 	ErrSessionNotFound    = errors.New("auth: session not found")
 	ErrEmailTaken         = errors.New("auth: email already registered")
 	ErrAccountPending     = errors.New("auth: account pending approval")
+	ErrAccountInactive    = errors.New("auth: account is not active")
 	ErrWeakPassword       = errors.New("auth: password too weak (minimum 8 characters)")
 	ErrWrongPassword      = errors.New("auth: current password is wrong")
 	ErrEmptyName          = errors.New("auth: name must not be empty")
@@ -85,6 +86,9 @@ func (s *Service) Login(email, password string, client ClientInfo) (*LoginRespon
 	if user.Status == "pending" {
 		return nil, ErrAccountPending
 	}
+	if user.Status != "active" {
+		return nil, ErrAccountInactive
+	}
 
 	token, err := generateToken(32)
 	if err != nil {
@@ -108,7 +112,12 @@ func (s *Service) PendingUsers() ([]UserInfo, error) { return s.repo.ListPending
 
 // ApproveUser activates a pending account; RejectUser disables it.
 func (s *Service) ApproveUser(id string) error { return s.repo.SetUserStatus(id, "active") }
-func (s *Service) RejectUser(id string) error  { return s.repo.SetUserStatus(id, "rejected") }
+func (s *Service) RejectUser(id string) error {
+	if err := s.repo.SetUserStatus(id, "rejected"); err != nil {
+		return err
+	}
+	return s.repo.DeleteAllSessions(id)
+}
 
 // ValidateSession checks if a session token is valid and not expired.
 func (s *Service) ValidateSession(token string) (*UserInfo, error) {
@@ -126,7 +135,7 @@ func (s *Service) ValidateSession(token string) (*UserInfo, error) {
 	if err != nil {
 		return nil, ErrSessionNotFound
 	}
-	if user.Status == "pending" {
+	if user.Status != "active" {
 		return nil, ErrSessionNotFound
 	}
 
