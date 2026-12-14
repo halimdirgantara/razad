@@ -4,6 +4,13 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.20
+
+Helper v0.16.20 harus dipasang bersama daemon. `appenv`, `logs/<id>`, dan
+`releases/` sekarang milik root; app hanya memiliki isi release. Proxy apply
+mensyaratkan port upstream terdaftar pada salah satu domain organisasi.
+Restart memakai release `current`, bukan mengimpor ulang `apps/<id>`.
+
 ## v0.16.19
 
 Hanya akun berstatus `active` yang bisa login atau memakai token lama. Akun

@@ -2,6 +2,29 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.20] - 2026-12-15
+
+### Security
+- **Shared env files are root-owned.** `appenv` is no longer chowned to each
+  app; `Start` writes `<id>.env` with `O_NOFOLLOW`, so one app cannot plant a
+  symlink that makes the next start overwrite a root file.
+- **Logs and release parents are root-owned.** `logs/<id>` is
+  `root:razad 0750`, the log is `0640 root:razad`, and `releases/` is root-owned
+  while only the release contents belong to the app. Existing log symlinks are
+  rejected. Build process groups are killed before artifacts are copied back.
+- **Helper peers are checked with `SO_PEERCRED`** (root or the `razad`
+  account), and proxy configs are restricted to the directives `proxy.Render`
+  emits. `include`, `root`, `load_module`, and arbitrary TLS paths are refused.
+
+### Fixed
+- **Build sandbox traversal** (`0700` root blocked the app user) and executable
+  bits are preserved when copying artifacts.
+- **Restart no longer imports an empty `apps/<id>`**: privileged restart uses
+  `current`; a first upload falls back to the legacy import once.
+- **Delete asks the helper to remove app-owned files** and reports failure.
+- **Socket call deadlines follow the operation** (build/migrate 15m, proxy 2m).
+- **Proxy upstream port must be registered to the caller's organization.**
+
 ## [0.16.19] - 2026-12-15
 
 ### Security
