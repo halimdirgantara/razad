@@ -283,6 +283,22 @@ func setEnvLine(content, key, value string) string {
 	return content + key + "=" + value + "\n"
 }
 
+func (s *Service) migrateLaravelFor(ctx context.Context, appID, workDir, php string, env map[string]string) (string, error) {
+	if iso, ok := s.proc.(isolatedRunner); ok && appID != "" {
+		if php == "" {
+			var err error
+			php, err = exec.LookPath("php")
+			if err != nil {
+				return "", err
+			}
+		}
+		command := "'" + strings.ReplaceAll(php, "'", "'\\''") + "' artisan migrate --force --no-interaction"
+		out, err := iso.RunIsolated(ctx, appID, command, flattenEnv(env))
+		return s.redactOutput(out), err
+	}
+	return s.migrateLaravel(ctx, workDir, php, env)
+}
+
 // migrateLaravel runs pending migrations against the app's SQLite database.
 func (s *Service) migrateLaravel(ctx context.Context, workDir, php string, env map[string]string) (string, error) {
 	if php == "" {

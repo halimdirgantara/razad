@@ -349,7 +349,7 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 	}
 
 	if buildCommand != "" {
-		if output, err := s.runCommand(ctx, buildCommand, workDir, mergeEnv(env, toolEnv)); err != nil {
+		if output, err := s.runCommandFor(ctx, appID, buildCommand, workDir, mergeEnv(env, toolEnv)); err != nil {
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("build: %v\n%s", err, output))
 		}
 		logParts = append(logParts, fmt.Sprintf("Build succeeded: %s", buildCommand))
@@ -360,7 +360,7 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("laravel env: %v", err))
 		}
 		env = mergeEnv(env, laravelEnv)
-		if output, err := s.migrateLaravel(ctx, workDir, phpForProject(project.PhpConstraint), mergeEnv(env, toolEnv)); err != nil {
+		if output, err := s.migrateLaravelFor(ctx, appID, workDir, phpForProject(project.PhpConstraint), mergeEnv(env, toolEnv)); err != nil {
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("migrate: %v\n%s", err, output))
 		}
 		logParts = append(logParts, "Laravel env prepared and migrations applied")
@@ -499,6 +499,20 @@ func (s *Service) resolveRuntimeConfig(app *domain.App, workDir string) (runtime
 		startCommand = result.StartCommand
 	}
 	return result, buildCommand, startCommand, nil
+}
+
+// isolatedRunner is implemented by process.privilegedRunner. Keeping it as a
+// local interface avoids widening process.Runner and its test fakes.
+type isolatedRunner interface {
+	RunIsolated(ctx context.Context, appID, command string, env []string) (string, error)
+}
+
+func (s *Service) runCommandFor(ctx context.Context, appID, command, workDir string, env map[string]string) (string, error) {
+	if iso, ok := s.proc.(isolatedRunner); ok && appID != "" {
+		out, err := iso.RunIsolated(ctx, appID, command, flattenEnv(env))
+		return s.redactOutput(out), err
+	}
+	return s.runCommand(ctx, command, workDir, env)
 }
 
 func (s *Service) runCommand(ctx context.Context, command, workDir string, env map[string]string) (string, error) {

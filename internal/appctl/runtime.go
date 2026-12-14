@@ -279,3 +279,78 @@ func (b *Backend) RunBuild(ctx context.Context, appID, deploymentID, command str
 	}
 	return out, exit, nil
 }
+
+// RunBuildLegacy runs a build command in an app-owned copy of apps/<id>,
+// then copies the result back to the daemon-owned workdir. The daemon keeps
+// its pipeline and can read the artifacts, but build code never runs under the
+// daemon UID and cannot read razad.db/secret.key.
+func (b *Backend) RunBuildLegacy(ctx context.Context, appID, command string, env map[string]string, timeout time.Duration) (string, int, error) {
+	legacy := b.Paths.appDir(appID)
+	// A Git deploy builds in apps/<id>.stage-<deploymentID>; uploaded apps
+	// build directly in apps/<id>. Exactly one stage is expected at a time.
+	buildDir := legacy
+	if stages, _ := filepath.Glob(legacy + ".stage-*"); len(stages) == 1 {
+		buildDir = stages[0]
+	}
+	info, err := os.Lstat(buildDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", -1, fmt.Errorf("appctl: legacy workdir does not exist")
+	}
+	uid, gid, err := b.Users.Ensure(appID)
+	if err != nil {
+		return "", -1, err
+	}
+	orig, err := os.Stat(buildDir)
+	if err != nil {
+		return "", -1, err
+	}
+	origUID := int(orig.Sys().(*syscall.Stat_t).Uid)
+	origGID := int(orig.Sys().(*syscall.Stat_t).Gid)
+	if err := b.validateTree(buildDir); err != nil {
+		return "", -1, err
+	}
+	sandbox, err := os.MkdirTemp(filepath.Join(b.Paths.rootDir(), "tmp"), "build-"+appID+"-")
+	if err != nil {
+		return "", -1, err
+	}
+	defer os.RemoveAll(sandbox)
+	work := filepath.Join(sandbox, "src")
+	if err := copyTreeSkip(buildDir, work, map[string]bool{"releases": true, "shared": true, "current": true}); err != nil {
+		return "", -1, err
+	}
+	if err := b.chownTree(work, uid, gid); err != nil {
+		return "", -1, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	envList := appEnvList(work, env)
+	cred := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+	out, runErr := b.run(ctx, work, cred, envList, "/bin/sh", "-lc", command)
+	if ctx.Err() == context.DeadlineExceeded {
+		return out, -1, fmt.Errorf("appctl: build timed out")
+	}
+	if runErr == nil {
+		if err := copyTreeOutput(work, buildDir); err != nil {
+			return out, -1, err
+		}
+		if err := b.chownTreeAllowSymlinks(buildDir, origUID, origGID); err != nil {
+			return out, -1, err
+		}
+	}
+	exit := 0
+	if runErr != nil {
+		exit = 1
+	}
+	return out, exit, nil
+}
+
+func appEnvList(work string, env map[string]string) []string {
+	var envList []string
+	for key, value := range env {
+		if strings.HasPrefix(key, "RAZAD_") || strings.ContainsAny(key, " =\n\t") {
+			continue
+		}
+		envList = append(envList, key+"="+value)
+	}
+	return append(envList, "HOME="+work, "PWD="+work)
+}

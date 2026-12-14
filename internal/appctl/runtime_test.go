@@ -98,3 +98,52 @@ func TestStartLegacyImportsWorkdir(t *testing.T) {
 		t.Fatalf("current = %q %v", target, err)
 	}
 }
+
+func TestRunBuildLegacyCopiesArtifactsBack(t *testing.T) {
+	b := newTestBackend(t)
+	if err := b.Prepare(testAppID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.Paths.appDir(testAppID), "server.js"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.SetExec(func(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
+		if cred == nil || cred.Uid != 200001 {
+			t.Fatalf("build did not drop credentials: %+v", cred)
+		}
+		return "built", os.WriteFile(filepath.Join(dir, "built.txt"), []byte("yes"), 0o600)
+	})
+	out, exit, err := b.RunBuildLegacy(context.Background(), testAppID, "npm run build", nil, time.Minute)
+	if err != nil || exit != 0 || out != "built" {
+		t.Fatalf("RunBuildLegacy = %q %d %v", out, exit, err)
+	}
+	if _, err := os.Stat(filepath.Join(b.Paths.appDir(testAppID), "built.txt")); err != nil {
+		t.Fatalf("artifact not copied back: %v", err)
+	}
+}
+
+func TestRunBuildLegacyUsesStage(t *testing.T) {
+	b := newTestBackend(t)
+	if err := b.Prepare(testAppID); err != nil {
+		t.Fatal(err)
+	}
+	stage := b.Paths.appDir(testAppID) + ".stage-" + testDeploymentID
+	if err := os.MkdirAll(stage, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, "package.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.SetExec(func(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
+		if _, err := os.Stat(filepath.Join(dir, "package.json")); err != nil {
+			t.Fatalf("build did not see staged source: %v", err)
+		}
+		return "ok", os.WriteFile(filepath.Join(dir, "dist.js"), []byte("x"), 0o600)
+	})
+	if _, exit, err := b.RunBuildLegacy(context.Background(), testAppID, "npm run build", nil, time.Minute); err != nil || exit != 0 {
+		t.Fatalf("build = %d %v", exit, err)
+	}
+	if _, err := os.Stat(filepath.Join(stage, "dist.js")); err != nil {
+		t.Fatalf("stage artifact missing: %v", err)
+	}
+}

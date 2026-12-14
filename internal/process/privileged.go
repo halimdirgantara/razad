@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/razad/razad/internal/appctl"
 )
@@ -84,3 +85,19 @@ func (r *privilegedRunner) PID(ctx context.Context, name string) (int, error) {
 }
 
 var _ Runner = (*privilegedRunner)(nil)
+
+// RunIsolated runs a build or migration command through appctl's sandbox copy.
+// It returns combined output and a non-nil error when the command exits non-zero.
+func (r *privilegedRunner) RunIsolated(ctx context.Context, appID, command string, env []string) (string, error) {
+	resp, err := r.client.Call(ctx, appctl.Request{
+		Method: appctl.MethodRunBuildLegacy, AppID: appID, Command: command,
+		Env: envMap(env), TimeoutMS: int((15 * time.Minute) / time.Millisecond),
+	})
+	if err != nil {
+		return resp.Output, err
+	}
+	if resp.ExitCode != 0 {
+		return resp.Output, fmt.Errorf("%w: exit code %d", ErrStartFailed, resp.ExitCode)
+	}
+	return resp.Output, nil
+}

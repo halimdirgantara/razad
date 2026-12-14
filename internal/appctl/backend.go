@@ -388,6 +388,13 @@ func (b *Backend) Dispatch(req Request) Response {
 		} else {
 			return Response{Output: out, ExitCode: exit}
 		}
+	case MethodRunBuildLegacy:
+		out, exit, e := b.RunBuildLegacy(context.Background(), req.AppID, req.Command, req.Env, time.Duration(req.TimeoutMS)*time.Millisecond)
+		if e != nil {
+			err = e
+		} else {
+			return Response{Output: out, ExitCode: exit}
+		}
 	case MethodPromote:
 		err = b.Promote(req.AppID, req.DeploymentID)
 	case MethodMigrate, MethodPing:
@@ -397,4 +404,67 @@ func (b *Backend) Dispatch(req Request) Response {
 		return Response{Error: strings.TrimPrefix(err.Error(), "appctl: ")}
 	}
 	return Response{State: "ok"}
+}
+
+// copyTreeOutput copies build artifacts back into a daemon-owned workdir. It
+// accepts relative symlinks (npm .bin is full of them) but refuses absolute
+// links and links that escape the destination.
+func copyTreeOutput(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			if filepath.IsAbs(link) {
+				return fmt.Errorf("appctl: absolute symlink %s", path)
+			}
+			clean := filepath.Clean(filepath.Join(filepath.Dir(rel), link))
+			if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("appctl: escaping symlink %s", path)
+			}
+			return os.Symlink(link, target)
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("appctl: refusing special file %s", path)
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			out.Close()
+			return err
+		}
+		return out.Close()
+	})
+}
+
+func (b *Backend) chownTreeAllowSymlinks(root string, uid, gid int) error {
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return b.Chown(path, uid, gid)
+	})
 }
