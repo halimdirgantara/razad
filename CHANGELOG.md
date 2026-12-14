@@ -2,6 +2,29 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.17] - 2026-12-14
+
+### Added
+- **Domain ownership verification.** New domains get a `verification_token`;
+  `POST /api/v1/domains/{id}/verify` checks `_razad.<domain>` TXT and marks the
+  domain `active`. Proxy apply and SSL issue refuse an unverified domain.
+- **Persistent login throttle.** Failed login counters are stored in
+  `<data>/login-throttle.json` (0600) and survive a daemon restart.
+- **Registration throttle and invite token.** Registration is limited to five
+  attempts per IP per hour; setting `RAZAD_REGISTRATION_TOKEN` requires a
+  matching `invite` field.
+
+### Fixed
+- **Proxy dispatch reaches `proxy_apply`/`proxy_rollback`.** The helper accepted
+  the protocol but the dispatcher had no cases, so a successful-looking call
+  wrote nothing. Added the dispatch cases and a regression test; verified
+  against real nginx on the VM with `nginx -t` and reload.
+- `scripts/install.sh` installs and starts nginx as part of the stack.
+
+### Changed
+- **WebSocket authentication uses `Sec-WebSocket-Protocol`** (`bearer.<token>`);
+  the `/ws?token=` query path is removed from the server and panel clients.
+
 ## [0.16.16] - 2026-12-14
 
 ### Added

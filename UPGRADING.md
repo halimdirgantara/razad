@@ -4,6 +4,15 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.17
+
+Domain baru berstatus `pending`; buat TXT `_razad.<domain>` dengan nilai
+`verification_token` lalu panggil `POST /api/v1/domains/{id}/verify` sebelum
+proxy apply atau SSL issue. Throttle login sekarang disimpan di
+`<data>/login-throttle.json`; registrasi dibatasi 5 percobaan/IP/jam dan
+`RAZAD_REGISTRATION_TOKEN` (opsional) mewajibkan field `invite`. Panel WebSocket
+mengirim token lewat subprotocol, bukan query string.
+
 ## v0.16.16
 
 Helper harus diperbarui bersama daemon. `proxy_apply`/`proxy_rollback` memakai
