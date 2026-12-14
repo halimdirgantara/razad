@@ -4,6 +4,12 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.19
+
+Hanya akun berstatus `active` yang bisa login atau memakai token lama. Akun
+`rejected` sekarang ditolak dan seluruh sesinya dihapus. Periksa akun dengan
+status selain `active` sebelum upgrade.
+
 ## v0.16.18
 
 `RAZAD_REGISTRATION=approval` menahan akun baru sampai operator menyetujui

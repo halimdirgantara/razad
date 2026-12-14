@@ -2,6 +2,15 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.19] - 2026-12-15
+
+### Security
+- **Only `active` accounts can authenticate.** `Login` and `ValidateSession`
+  now reject `pending` and `rejected` accounts; rejecting an account also
+  deletes every session for that user, so an existing bearer token stops
+  working immediately. Previously only `pending` was blocked, and a rejected
+  account could still log in.
+
 ## [0.16.18] - 2026-12-14
 
 ### Added
