@@ -2,6 +2,7 @@ package appctl
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +46,9 @@ func TestPathsDerivedFromRoot(t *testing.T) {
 }
 
 func TestClientServerRoundTrip(t *testing.T) {
+	old := peerAllowedHook
+	peerAllowedHook = func(net.Conn) bool { return true }
+	defer func() { peerAllowedHook = old }()
 	dir, err := os.MkdirTemp("/tmp", "appctl-")
 	if err != nil {
 		t.Fatal(err)
