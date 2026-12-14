@@ -148,12 +148,34 @@ func writeEnvFile(path string, env map[string]string) error {
 	return f.Close()
 }
 
+// StartCurrent starts the release currently pointed to by current.
+func (b *Backend) StartCurrent(ctx context.Context, appID, command string, env map[string]string) error {
+	target, err := os.Readlink(b.Paths.current(appID))
+	if err != nil {
+		return fmt.Errorf("appctl: no current release")
+	}
+	deploymentID := filepath.Base(target)
+	if !deploymentIDPattern.MatchString(deploymentID) {
+		return fmt.Errorf("appctl: invalid current release")
+	}
+	return b.Start(ctx, appID, deploymentID, command, env)
+}
+
 // Stop stops the app unit.
 func (b *Backend) Stop(ctx context.Context, appID string) error {
 	if !appIDPattern.MatchString(appID) {
 		return fmt.Errorf("appctl: invalid app id")
 	}
 	_, err := b.run(ctx, "", nil, nil, "systemctl", "stop", b.unitName(appID))
+	return err
+}
+
+// Restart restarts the app unit.
+func (b *Backend) Restart(ctx context.Context, appID string) error {
+	if !appIDPattern.MatchString(appID) {
+		return fmt.Errorf("appctl: invalid app id")
+	}
+	_, err := b.run(ctx, "", nil, nil, "systemctl", "restart", b.unitName(appID))
 	return err
 }
 

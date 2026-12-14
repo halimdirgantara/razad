@@ -26,7 +26,9 @@ const (
 	MethodCreateRelease Method = "create_release"
 	MethodRunBuild      Method = "run_build"
 	MethodStart         Method = "start"
+	MethodStartCurrent  Method = "start_current"
 	MethodStop          Method = "stop"
+	MethodRestart       Method = "restart"
 	MethodStatus        Method = "status"
 	MethodPID           Method = "pid"
 	MethodPromote       Method = "promote"
@@ -105,7 +107,11 @@ func ValidateRequest(r Request) error {
 		if !deploymentIDPattern.MatchString(r.DeploymentID) || r.Command == "" {
 			return fmt.Errorf("appctl: deployment id and command are required")
 		}
-	case MethodStop, MethodStatus, MethodPID:
+	case MethodStartCurrent:
+		if r.Command == "" || r.DeploymentID != "" {
+			return fmt.Errorf("appctl: command is required")
+		}
+	case MethodStop, MethodRestart, MethodStatus, MethodPID:
 		if r.DeploymentID != "" || r.Command != "" || len(r.Env) > 0 {
 			return fmt.Errorf("appctl: unexpected payload for %s", r.Method)
 		}

@@ -343,8 +343,12 @@ func (b *Backend) Dispatch(req Request) Response {
 		err = b.Remove(req.AppID)
 	case MethodStart:
 		err = b.Start(context.Background(), req.AppID, req.DeploymentID, req.Command, req.Env)
+	case MethodStartCurrent:
+		err = b.StartCurrent(context.Background(), req.AppID, req.Command, req.Env)
 	case MethodStop:
 		err = b.Stop(context.Background(), req.AppID)
+	case MethodRestart:
+		err = b.Restart(context.Background(), req.AppID)
 	case MethodStatus:
 		state, e := b.Status(context.Background(), req.AppID)
 		if e != nil {

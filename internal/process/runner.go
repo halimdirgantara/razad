@@ -58,6 +58,9 @@ type Config struct {
 
 	// DataDir is where PID files and app data are stored (local runner).
 	DataDir string
+
+	// Socket is the appctl Unix socket (privileged runner).
+	Socket string
 }
 
 // New creates a Runner based on the provided config.
@@ -65,6 +68,9 @@ type Config struct {
 func New(cfg Config) Runner {
 	if cfg.Runner == "systemd" {
 		return &systemdRunner{}
+	}
+	if cfg.Runner == "privileged" {
+		return NewPrivileged(cfg.Socket)
 	}
 	return newLocalRunner(cfg.DataDir)
 }

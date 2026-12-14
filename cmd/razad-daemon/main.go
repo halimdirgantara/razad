@@ -185,9 +185,10 @@ func main() {
 		Runner:  "local",
 		DataDir: cfg.DataDir,
 	}
-	if v := os.Getenv("RAZAD_PROCESS_RUNNER"); v == "systemd" {
-		procRunnerCfg.Runner = "systemd"
+	if v := os.Getenv("RAZAD_PROCESS_RUNNER"); v == "systemd" || v == "privileged" {
+		procRunnerCfg.Runner = v
 	}
+	procRunnerCfg.Socket = os.Getenv("RAZAD_APPCTL_SOCKET")
 	procRunner := process.New(procRunnerCfg)
 
 	settingsHandler := settings.NewHandler(authSvc, orgRepo, settings.Info{
