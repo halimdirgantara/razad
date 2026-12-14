@@ -4,6 +4,13 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.8
+
+### Backend appctl
+`Prepare`, import source, create release, snapshot appdata, dan remove sudah
+memakai root tetap. Source runtime `0500`, release salinan, symlink ditolak.
+Start/stop, helper binary, dan integrasi pipeline belum aktif.
+
 ## v0.16.7
 
 ### Fondasi appctl

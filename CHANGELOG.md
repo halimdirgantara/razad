@@ -2,6 +2,18 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.8] - 2026-12-14
+
+### Added
+- **Fixed-root appctl backend.** `Prepare`, `ReplaceSource` (keeping
+  `source.prev`), `CreateRelease`, `SnapshotData`, and `Remove` derive every path
+  from the root config. Import/release walks reject symlinks and special files;
+  source is read-only at runtime and a release is a copy, never a mutation of
+  source. Unit tests use an injected user manager and chown.
+
+Process start/stop and the privileged runner are still not implemented; C-1
+remains open.
+
 ## [0.16.7] - 2026-12-14
 
 ### Added
