@@ -2,6 +2,17 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.12] - 2026-12-14
+
+### Added
+- **Installer support for `razad-appctl`.** The release tarball helper is
+  installed to `/usr/local/libexec/razad-appctl`, with a
+  `razad-appctl.socket`/`.service` pair on `/run/razad/appctl.sock` (root:razad,
+  `0660`). `RAZAD_NO_SERVICE=1` skips the unit.
+
+The helper is installed but not selected by default; builds/migrations still
+run as the daemon. This is not full C-1.
+
 ## [0.16.11] - 2026-12-14
 
 ### Added
