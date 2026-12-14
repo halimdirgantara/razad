@@ -2,6 +2,26 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.18] - 2026-12-14
+
+### Added
+- **Operator approval registration.** `RAZAD_REGISTRATION=approval` creates
+  `pending` accounts; login answers `403 account_pending`. Operators list them
+  with `GET /api/v1/admin/users` and approve/reject with
+  `POST /api/v1/admin/users/{id}/approve|reject`.
+- **Persistent IP and registration throttles.** Login IP counters and
+  registration counters are stored in `0600` JSON files, so a restart does not
+  clear them.
+- **Build process limits.** Builds run under `prlimit`: 2 GiB address space,
+  512 processes, and a CPU-time cap derived from the build timeout.
+- **Private staging.** Clone stages and upload staging directories are `0700`
+  with a `0600` archive, so another app UID cannot read source before the helper
+  imports it.
+
+### Changed
+- `RAZAD_REGISTRATION` now distinguishes `open`, `approval`, and `closed`;
+  unknown values still fail closed.
+
 ## [0.16.17] - 2026-12-14
 
 ### Added

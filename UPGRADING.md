@@ -4,6 +4,14 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.18
+
+`RAZAD_REGISTRATION=approval` menahan akun baru sampai operator menyetujui
+`GET /api/v1/admin/users` lalu `POST /api/v1/admin/users/{id}/approve`.
+Throttle login per-IP dan registrasi sekarang disimpan di file JSON `0600` dan
+bertahan setelah restart. Build berjalan dengan `prlimit` (2 GiB, 512 proses,
+CPU-time mengikuti timeout build).
+
 ## v0.16.17
 
 Domain baru berstatus `pending`; buat TXT `_razad.<domain>` dengan nilai
