@@ -15,6 +15,8 @@ set -euo pipefail
 REPO="halimdirgantara/razad"
 BINARY_NAME="razad-daemon"
 INSTALL_BIN="/usr/local/bin/${BINARY_NAME}"
+APPCTL_BIN="/usr/local/libexec/razad-appctl"
+APPCTL_SOCKET="/run/razad/appctl.sock"
 SERVICE_NAME="razad"
 DATA_DIR="${RAZAD_DATA_DIR:-/var/lib/razad}"
 CONFIG_PATH="/etc/razad/razad.yaml"
@@ -127,8 +129,58 @@ download_binary() {
         die "${BINARY_NAME} not found inside ${asset}"
     fi
     install -m 0755 "${binary}" "${INSTALL_BIN}"
+    local helper
+    helper="$(find "${tmp}" -type f -name "razad-appctl" | head -n 1)"
+    if [[ -n "${helper}" ]]; then
+        install -d -m 0755 "$(dirname "${APPCTL_BIN}")"
+        install -m 0755 "${helper}" "${APPCTL_BIN}"
+    else
+        warn "razad-appctl not found in ${asset}; app isolation helper not installed"
+    fi
     rm -rf "${tmp}"
     trap - EXIT
+}
+
+install_appctl_unit() {
+    if [[ ! -x "${APPCTL_BIN}" ]]; then
+        warn "skipping appctl unit: ${APPCTL_BIN} is missing"
+        return
+    fi
+    log "installing appctl socket and service"
+    install -d -m 0755 /run/razad
+    cat > /etc/systemd/system/razad-appctl.socket <<'EOF'
+[Unit]
+Description=Razad app supervisor socket
+PartOf=razad-appctl.service
+
+[Socket]
+ListenStream=/run/razad/appctl.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=razad
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+    cat > /etc/systemd/system/razad-appctl.service <<EOF
+[Unit]
+Description=Razad app supervisor
+Requires=razad-appctl.socket
+After=razad-appctl.socket
+
+[Service]
+Type=simple
+ExecStart=${APPCTL_BIN} -root ${DATA_DIR} -socket ${APPCTL_SOCKET}
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=no
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now razad-appctl.socket
 }
 
 run_daemon_install() {
@@ -181,6 +233,9 @@ main() {
     fi
 
     run_daemon_install
+    if [ "${NO_SERVICE}" != "1" ]; then
+        install_appctl_unit
+    fi
     post_install_message
 }
 
