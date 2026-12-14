@@ -12,6 +12,7 @@ All notable changes to Razad will be documented in this file.
   from the fixed root.
 - `Promote`, `Start`, `Stop`, `Status`, `PID`, and `RunBuild` are implemented;
   tests assert the systemd-run arguments, UID/GID drop, and env file.
+- Release tarballs now include `razad-appctl` alongside `razad-daemon`.
 
 The daemon still uses the old runner; `privilegedRunner` and upload/deploy
 integration are the next slice. C-1 remains open.

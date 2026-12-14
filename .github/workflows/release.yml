@@ -75,10 +75,12 @@ jobs:
           - arch: amd64
             # The host toolchain builds this one directly.
             binary: razad-daemon
+            helper: razad-appctl
           - arch: arm64
             # Built inside an arm64 container: Ubuntu's cross gcc keeps
             # picking up the host glibc, and sqlite3 needs real CGO headers.
             binary: razad-daemon-linux-arm64
+            helper: razad-appctl-linux-arm64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -113,6 +115,8 @@ jobs:
           CGO_ENABLED=1 go build -trimpath \
             -ldflags "-s -w -X main.Version=${RELEASE_TAG}" \
             -o "${{ matrix.binary }}" ./cmd/razad-daemon
+          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" \
+            -o "${{ matrix.helper }}" ./cmd/razad-appctl
           ./${{ matrix.binary }} -version
 
       - name: Set up QEMU
@@ -138,6 +142,8 @@ jobs:
               CGO_ENABLED=1 go build -trimpath -buildvcs=false \
                 -ldflags "-s -w -X main.Version=${RELEASE_TAG}" \
                 -o "${BIN}" ./cmd/razad-daemon
+              CGO_ENABLED=1 go build -trimpath -buildvcs=false -ldflags "-s -w" \
+                -o "razad-appctl-linux-arm64" ./cmd/razad-appctl
             '
           file "${{ matrix.binary }}" | grep -q 'ARM aarch64'
           echo "arm64 binary built"
@@ -149,9 +155,10 @@ jobs:
           OUT="razad-daemon_${VER}_linux_${{ matrix.arch }}"
           mkdir -p "pkg/${OUT}"
           cp "${{ matrix.binary }}" "pkg/${OUT}/razad-daemon"
+          cp "${{ matrix.helper }}" "pkg/${OUT}/razad-appctl"
           cp UPGRADING.md CHANGELOG.md "pkg/${OUT}/"
           tar -C pkg -czf "${OUT}.tar.gz" "${OUT}"
-          sha256sum "${OUT}.tar.gz" "${{ matrix.binary }}" > "SHA256SUMS.${{ matrix.arch }}"
+          sha256sum "${OUT}.tar.gz" "${{ matrix.binary }}" "${{ matrix.helper }}" > "SHA256SUMS.${{ matrix.arch }}"
           cat "SHA256SUMS.${{ matrix.arch }}"
 
       - uses: actions/upload-artifact@v4
