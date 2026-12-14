@@ -2,6 +2,24 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.14] - 2026-12-14
+
+### Fixed
+- **Appctl socket ownership/mode.** `ServeUnix` recreates the socket, so
+  systemd's `SocketGroup` was lost; it now chmods `0660` and chowns the group
+  `razad` after listening.
+- **Restarting a failed transient unit.** Start stops and resets the unit before
+  `systemd-run`, and uses `--collect`, so a previous failed unit no longer makes
+  every retry fail with `exit status 1`.
+- **First and repeated start.** The helper creates tmp/log/env parents and the
+  app releases directory, skips the existing `current` symlink during import,
+  only adds an existing app database to `ReadWritePaths`, and makes the data
+  root traversable (`0711`) for the app UID without making it listable.
+
+Verified on the local VM: `iso-a` and `iso-b` run as UID 997 and 995; both
+`razad.db`, `secret.key`, `initial-admin-password.txt`, and the other app's
+release are unreadable.
+
 ## [0.16.13] - 2026-12-14
 
 ### Added

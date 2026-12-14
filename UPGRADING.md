@@ -4,6 +4,14 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.14
+
+### Perbaikan appctl
+Socket `0660 root:razad`, unit transient di-reset sebelum start, direktori
+tmp/log/env/release disiapkan, dan data root `0711` agar app user bisa mencapai
+release-nya tanpa bisa membaca DB/secret. Build/migrate tetap perlu runner
+privileged.
+
 ## v0.16.13
 
 ### Build/migrate terisolasi
