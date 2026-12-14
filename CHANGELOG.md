@@ -2,6 +2,20 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.9] - 2026-12-14
+
+### Added
+- **`razad-appctl` helper binary.** Root-only Unix socket process that maps an
+  app to `razad-app-<id>`, starts it through a transient systemd unit as that
+  UID, writes a root-owned env file, redirects logs to the app log, and runs
+  builds with dropped credentials. App source/release paths are always derived
+  from the fixed root.
+- `Promote`, `Start`, `Stop`, `Status`, `PID`, and `RunBuild` are implemented;
+  tests assert the systemd-run arguments, UID/GID drop, and env file.
+
+The daemon still uses the old runner; `privilegedRunner` and upload/deploy
+integration are the next slice. C-1 remains open.
+
 ## [0.16.8] - 2026-12-14
 
 ### Added

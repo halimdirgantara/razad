@@ -4,6 +4,14 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.9
+
+### Helper root
+Binary `razad-appctl` berjalan sebagai root, membuat user `razad-app-<id>`, dan
+menjalankan app lewat transient unit dengan UID tersebut. Socket default
+`/run/razad/appctl.sock`. Daemon belum memakai helper ini; `razad-daemon` masih
+runner lama.
+
 ## v0.16.8
 
 ### Backend appctl
