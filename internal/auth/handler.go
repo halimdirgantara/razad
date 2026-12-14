@@ -12,12 +12,13 @@ import (
 
 // Handler exposes auth-related HTTP endpoints.
 type Handler struct {
-	svc                 *Service
-	limiter             *Limiter
-	ipLimiter           *Limiter
-	registrationOpen    bool
-	registrationLimiter *Limiter
-	inviteToken         string
+	svc                  *Service
+	limiter              *Limiter
+	ipLimiter            *Limiter
+	registrationOpen     bool
+	registrationApproval bool
+	registrationLimiter  *Limiter
+	inviteToken          string
 }
 
 // NewHandler creates an auth HTTP handler. Login attempts are throttled per
@@ -35,23 +36,38 @@ func NewHandler(svc *Service) *Handler {
 // SetLimiter replaces the throttle, used by tests to keep windows short.
 func (h *Handler) SetLimiter(l *Limiter) { h.limiter = l }
 
+// SetIPLimiter replaces the per-IP login throttle.
+func (h *Handler) SetIPLimiter(l *Limiter) { h.ipLimiter = l }
+
+// SetRegistrationLimiter replaces the registration throttle.
+func (h *Handler) SetRegistrationLimiter(l *Limiter) { h.registrationLimiter = l }
+
 // SetRegistrationOpen controls public signup. A closed instance still allows
 // existing accounts; it only refuses this route.
 func (h *Handler) SetRegistrationOpen(open bool) { h.registrationOpen = open }
 
+// SetRegistrationApproval creates pending accounts instead of active ones.
+func (h *Handler) SetRegistrationApproval(approval bool) { h.registrationApproval = approval }
+
 // SetInviteToken requires a matching invite value when set.
 func (h *Handler) SetInviteToken(token string) { h.inviteToken = strings.TrimSpace(token) }
 
-// RegistrationOpen interprets RAZAD_REGISTRATION. Only the explicit "open"
-// value (or unset) enables signup; unknown values fail closed.
-func RegistrationOpen(value string) bool {
+// RegistrationMode interprets RAZAD_REGISTRATION. "approval" requires an
+// operator to activate the account; only "open" (or unset) is unrestricted and
+// unknown values fail closed.
+func RegistrationMode(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "open":
-		return true
+		return "open"
+	case "approval":
+		return "approval"
 	default:
-		return false
+		return "closed"
 	}
 }
+
+// RegistrationOpen reports whether signup is allowed at all.
+func RegistrationOpen(value string) bool { return RegistrationMode(value) != "closed" }
 
 // kunciLimiter memakai alamat klien, bukan X-Forwarded-For: header itu bisa
 // dipalsukan sehingga batasnya justru mudah dilewati.
@@ -114,6 +130,10 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := h.svc.Login(req.Email, req.Password, ClientInfo{IP: ip, UserAgent: agentStandar})
 	if err != nil {
+		if err == ErrAccountPending {
+			writeError(w, http.StatusForbidden, "account_pending", "account is waiting for operator approval")
+			return
+		}
 		h.limiter.Fail(kunci)
 		h.ipLimiter.Fail(kunciIP)
 		writeError(w, http.StatusUnauthorized, "auth_failed", "invalid email or password")
@@ -123,6 +143,59 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
+}
+
+// PendingUsers handles GET /api/v1/admin/users (operator only).
+func (h *Handler) PendingUsers(w http.ResponseWriter, r *http.Request) {
+	if !IsOperator(r) {
+		writeError(w, http.StatusForbidden, "operator_required", "operator access required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use GET")
+		return
+	}
+	users, err := h.svc.PendingUsers()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "list_failed", "could not list pending users")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"users": users})
+}
+
+// ReviewUser handles POST /api/v1/admin/users/{id}/approve|reject.
+func (h *Handler) ReviewUser(w http.ResponseWriter, r *http.Request) {
+	if !IsOperator(r) {
+		writeError(w, http.StatusForbidden, "operator_required", "operator access required")
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/admin/users/")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) != 2 || parts[0] == "" {
+		writeError(w, http.StatusBadRequest, "invalid_path", "missing user id or action")
+		return
+	}
+	var err error
+	switch parts[1] {
+	case "approve":
+		err = h.svc.ApproveUser(parts[0])
+	case "reject":
+		err = h.svc.RejectUser(parts[0])
+	default:
+		writeError(w, http.StatusNotFound, "not_found", "unknown action")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": parts[1] + "d"})
 }
 
 // Logout handles POST /api/v1/auth/logout.
@@ -200,7 +273,11 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		nama = req.Email
 	}
 
-	user, err := h.svc.Register(nama, req.Email, req.Password)
+	status := "active"
+	if h.registrationApproval {
+		status = "pending"
+	}
+	user, err := h.svc.RegisterWithStatus(nama, req.Email, req.Password, status)
 	if err != nil {
 		code := "registration_failed"
 		msg := err.Error()
@@ -213,6 +290,11 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	if status == "pending" {
+		w.WriteHeader(http.StatusAccepted)
+		json.NewEncoder(w).Encode(map[string]string{"status": "pending", "message": "waiting for operator approval"})
+		return
+	}
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(user)
 }

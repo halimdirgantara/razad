@@ -343,7 +343,7 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 		if err := os.RemoveAll(stageDir); err != nil {
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("prepare workspace: %v", err))
 		}
-		if err := os.MkdirAll(stageDir, 0o755); err != nil {
+		if err := os.MkdirAll(stageDir, 0o700); err != nil {
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("prepare workspace: %v", err))
 		}
 		defer os.RemoveAll(stageDir) // no-op after a successful promote
@@ -452,7 +452,10 @@ func redact(text, secret string) string {
 // ensureAppDir returns the app workdir without deleting uploaded source.
 func (s *Service) ensureAppDir(appID string) (string, error) {
 	dir := filepath.Join(s.dataDir, "apps", appID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -774,6 +777,9 @@ func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, s
 		return nil, fmt.Errorf("app: prepare workdir: %w", err)
 	}
 	tmpRoot, err := os.MkdirTemp(appsDir, appID+".upload-")
+	if err == nil {
+		_ = os.Chmod(tmpRoot, 0o700)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("app: prepare workdir: %w", err)
 	}
@@ -784,7 +790,7 @@ func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, s
 		return nil, fmt.Errorf("app: write upload: %w", err)
 	}
 	sourceDir := filepath.Join(tmpRoot, "source")
-	if err := os.MkdirAll(sourceDir, 0o755); err != nil {
+	if err := os.MkdirAll(sourceDir, 0o700); err != nil {
 		return nil, fmt.Errorf("app: prepare workdir: %w", err)
 	}
 	if err := extractArchive(archivePath, filename, sourceDir); err != nil {
@@ -832,7 +838,7 @@ func replaceDir(target, src string) error {
 
 // writeToTemp streams an upload to a temporary file in workDir.
 func writeToTemp(path string, body io.Reader) error {
-	f, err := os.Create(path)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}

@@ -20,14 +20,19 @@ func NewRepository(db *sql.DB) *Repository {
 
 // CreateUser inserts a new user.
 func (r *Repository) CreateUser(name, email, passwordHash string) (*domain.User, error) {
+	return r.CreateUserWithStatus(name, email, passwordHash, "active")
+}
+
+// CreateUserWithStatus creates a user, optionally pending approval.
+func (r *Repository) CreateUserWithStatus(name, email, passwordHash, status string) (*domain.User, error) {
 	user := &domain.User{}
 
 	err := r.db.QueryRow(
-		`INSERT INTO users (id, name, email, password_hash, created_at, updated_at)
-		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, datetime('now'), datetime('now'))
-		 RETURNING id, name, email, created_at, updated_at`,
-		name, email, passwordHash,
-	).Scan(&user.ID, &user.Name, &user.Email, &user.CreatedAt, &user.UpdatedAt)
+		`INSERT INTO users (id, name, email, password_hash, status, created_at, updated_at)
+		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, datetime('now'), datetime('now'))
+		 RETURNING id, name, email, status, created_at, updated_at`,
+		name, email, passwordHash, status,
+	).Scan(&user.ID, &user.Name, &user.Email, &user.Status, &user.CreatedAt, &user.UpdatedAt)
 
 	if err != nil {
 		return nil, fmt.Errorf("auth: create user: %w", err)
@@ -41,9 +46,9 @@ func (r *Repository) FindByEmail(email string) (*domain.User, error) {
 	user := &domain.User{}
 
 	err := r.db.QueryRow(
-		`SELECT id, name, email, password_hash, is_operator, created_at, updated_at
+		`SELECT id, name, email, password_hash, is_operator, status, created_at, updated_at
 		 FROM users WHERE email = ?`, email,
-	).Scan(&user.ID, &user.Name, &user.Email, &user.PasswordHash, &user.IsOperator, &user.CreatedAt, &user.UpdatedAt)
+	).Scan(&user.ID, &user.Name, &user.Email, &user.PasswordHash, &user.IsOperator, &user.Status, &user.CreatedAt, &user.UpdatedAt)
 
 	if err != nil {
 		return nil, fmt.Errorf("auth: find by email: %w", err)
@@ -57,15 +62,46 @@ func (r *Repository) FindByID(id string) (*domain.User, error) {
 	user := &domain.User{}
 
 	err := r.db.QueryRow(
-		`SELECT id, name, email, password_hash, is_operator, created_at, updated_at
+		`SELECT id, name, email, password_hash, is_operator, status, created_at, updated_at
 		 FROM users WHERE id = ?`, id,
-	).Scan(&user.ID, &user.Name, &user.Email, &user.PasswordHash, &user.IsOperator, &user.CreatedAt, &user.UpdatedAt)
+	).Scan(&user.ID, &user.Name, &user.Email, &user.PasswordHash, &user.IsOperator, &user.Status, &user.CreatedAt, &user.UpdatedAt)
 
 	if err != nil {
 		return nil, fmt.Errorf("auth: find by id: %w", err)
 	}
 
 	return user, nil
+}
+
+// ListPendingUsers returns accounts waiting for operator approval.
+func (r *Repository) ListPendingUsers() ([]UserInfo, error) {
+	rows, err := r.db.Query(`SELECT id, name, email, is_operator FROM users WHERE status = 'pending' ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UserInfo
+	for rows.Next() {
+		var u UserInfo
+		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.IsOperator); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// SetUserStatus changes an account's approval state.
+func (r *Repository) SetUserStatus(id, status string) error {
+	res, err := r.db.Exec(`UPDATE users SET status = ?, updated_at = datetime('now') WHERE id = ?`, status, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrSessionNotFound
+	}
+	return nil
 }
 
 // CreateSession inserts a new session.

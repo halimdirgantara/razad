@@ -380,7 +380,7 @@ func (b *Backend) RunBuild(ctx context.Context, appID, deploymentID, command str
 	}
 	envList = append(envList, "HOME="+release, "PWD="+release)
 	cred := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
-	out, runErr := b.run(ctx, release, cred, envList, "/bin/sh", "-lc", command)
+	out, runErr := b.runBuildShell(ctx, release, cred, envList, command, timeout)
 	exit := 0
 	if runErr != nil {
 		exit = 1
@@ -433,7 +433,7 @@ func (b *Backend) RunBuildLegacy(ctx context.Context, appID, command string, env
 	defer cancel()
 	envList := appEnvList(work, env)
 	cred := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
-	out, runErr := b.run(ctx, work, cred, envList, "/bin/sh", "-lc", command)
+	out, runErr := b.runBuildShell(ctx, work, cred, envList, command, timeout)
 	if ctx.Err() == context.DeadlineExceeded {
 		return out, -1, fmt.Errorf("appctl: build timed out")
 	}
@@ -450,6 +450,21 @@ func (b *Backend) RunBuildLegacy(ctx context.Context, appID, command string, env
 		exit = 1
 	}
 	return out, exit, nil
+}
+
+// runBuildShell bounds a build process tree with RLIMIT_AS/NPROC/CPU. A
+// fake executor (tests) is called directly so command assertions stay simple.
+func (b *Backend) runBuildShell(ctx context.Context, dir string, cred *syscall.Credential, env []string, command string, timeout time.Duration) (string, error) {
+	if b.exec != nil {
+		return b.run(ctx, dir, cred, env, "/bin/sh", "-lc", command)
+	}
+	cpu := int(timeout.Seconds()) + 1
+	if cpu < 1 || cpu > 300 {
+		cpu = 300
+	}
+	return b.run(ctx, dir, cred, env, "/usr/bin/prlimit",
+		"--as=2147483648", "--nproc=512", fmt.Sprintf("--cpu=%d", cpu), "--",
+		"/bin/sh", "-lc", command)
 }
 
 func appEnvList(work string, env map[string]string) []string {

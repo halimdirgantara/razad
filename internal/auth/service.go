@@ -19,6 +19,7 @@ var (
 	ErrSessionExpired     = errors.New("auth: session expired")
 	ErrSessionNotFound    = errors.New("auth: session not found")
 	ErrEmailTaken         = errors.New("auth: email already registered")
+	ErrAccountPending     = errors.New("auth: account pending approval")
 	ErrWeakPassword       = errors.New("auth: password too weak (minimum 8 characters)")
 	ErrWrongPassword      = errors.New("auth: current password is wrong")
 	ErrEmptyName          = errors.New("auth: name must not be empty")
@@ -42,6 +43,11 @@ func NewService(repo *Repository, sessionTTLMinutes int) *Service {
 
 // Register creates a new user account.
 func (s *Service) Register(name, email, password string) (*UserInfo, error) {
+	return s.RegisterWithStatus(name, email, password, "active")
+}
+
+// RegisterWithStatus creates an active or pending account.
+func (s *Service) RegisterWithStatus(name, email, password, status string) (*UserInfo, error) {
 	if len(password) < 8 {
 		return nil, ErrWeakPassword
 	}
@@ -57,7 +63,7 @@ func (s *Service) Register(name, email, password string) (*UserInfo, error) {
 		return nil, fmt.Errorf("auth: failed to hash password: %w", err)
 	}
 
-	user, err := s.repo.CreateUser(name, email, string(hash))
+	user, err := s.repo.CreateUserWithStatus(name, email, string(hash), status)
 	if err != nil {
 		return nil, fmt.Errorf("auth: failed to create user: %w", err)
 	}
@@ -75,6 +81,9 @@ func (s *Service) Login(email, password string, client ClientInfo) (*LoginRespon
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		return nil, ErrInvalidCredentials
+	}
+	if user.Status == "pending" {
+		return nil, ErrAccountPending
 	}
 
 	token, err := generateToken(32)
@@ -94,6 +103,13 @@ func (s *Service) Login(email, password string, client ClientInfo) (*LoginRespon
 	}, nil
 }
 
+// PendingUsers lists accounts waiting for approval.
+func (s *Service) PendingUsers() ([]UserInfo, error) { return s.repo.ListPendingUsers() }
+
+// ApproveUser activates a pending account; RejectUser disables it.
+func (s *Service) ApproveUser(id string) error { return s.repo.SetUserStatus(id, "active") }
+func (s *Service) RejectUser(id string) error  { return s.repo.SetUserStatus(id, "rejected") }
+
 // ValidateSession checks if a session token is valid and not expired.
 func (s *Service) ValidateSession(token string) (*UserInfo, error) {
 	session, err := s.repo.FindSession(token)
@@ -108,6 +124,9 @@ func (s *Service) ValidateSession(token string) (*UserInfo, error) {
 
 	user, err := s.repo.FindByID(session.UserID)
 	if err != nil {
+		return nil, ErrSessionNotFound
+	}
+	if user.Status == "pending" {
 		return nil, ErrSessionNotFound
 	}
 

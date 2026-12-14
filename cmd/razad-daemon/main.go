@@ -155,8 +155,12 @@ func main() {
 	authSvc := auth.NewService(authRepo, cfg.Auth.SessionTTLMinutes)
 	authHandler := auth.NewHandler(authSvc)
 	authHandler.SetLimiter(auth.NewFileLimiter(filepath.Join(cfg.DataDir, "login-throttle.json"), auth.DefaultMaxAttempts, auth.DefaultWindow))
+	authHandler.SetIPLimiter(auth.NewFileLimiter(filepath.Join(cfg.DataDir, "login-throttle-ip.json"), 30, auth.DefaultWindow))
+	authHandler.SetRegistrationLimiter(auth.NewFileLimiter(filepath.Join(cfg.DataDir, "registration-throttle.json"), 5, time.Hour))
 	authHandler.SetInviteToken(os.Getenv("RAZAD_REGISTRATION_TOKEN"))
-	authHandler.SetRegistrationOpen(auth.RegistrationOpen(os.Getenv("RAZAD_REGISTRATION")))
+	registrationMode := auth.RegistrationMode(os.Getenv("RAZAD_REGISTRATION"))
+	authHandler.SetRegistrationOpen(registrationMode != "closed")
+	authHandler.SetRegistrationApproval(registrationMode == "approval")
 	authMiddleware := auth.Middleware(authSvc)
 
 	// --- Org ---
@@ -427,6 +431,8 @@ func main() {
 	})
 	protected.HandleFunc("/ws", wsHub.HandleConnection)
 	protected.HandleFunc("/api/v1/auth/me", authHandler.Me)
+	protected.HandleFunc("/api/v1/admin/users", authHandler.PendingUsers)
+	protected.HandleFunc("/api/v1/admin/users/", authHandler.ReviewUser)
 	protected.HandleFunc("/api/v1/settings/profile", settingsHandler.Profile)
 	protected.HandleFunc("/api/v1/settings/password", settingsHandler.Password)
 	protected.HandleFunc("/api/v1/settings/sessions", settingsHandler.Sessions)

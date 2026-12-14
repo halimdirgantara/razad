@@ -304,3 +304,24 @@ func TestUpdateProfileNama(t *testing.T) {
 		t.Errorf("email tidak boleh berubah, dapat %q", hasil.Email)
 	}
 }
+
+func TestPendingRegistrationRequiresApproval(t *testing.T) {
+	svc := newTestService(t)
+	u, err := svc.RegisterWithStatus("Pending", "pending@example.com", "password123", "pending")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Login("pending@example.com", "password123", ClientInfo{}); err != ErrAccountPending {
+		t.Fatalf("login err = %v, want ErrAccountPending", err)
+	}
+	pending, err := svc.PendingUsers()
+	if err != nil || len(pending) != 1 || pending[0].ID != u.ID {
+		t.Fatalf("pending = %+v %v", pending, err)
+	}
+	if err := svc.ApproveUser(u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Login("pending@example.com", "password123", ClientInfo{}); err != nil {
+		t.Fatalf("approved login: %v", err)
+	}
+}

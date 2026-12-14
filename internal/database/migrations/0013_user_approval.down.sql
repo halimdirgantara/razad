@@ -1,0 +1,1 @@
+-- SQLite before 3.35 cannot drop a column; status is harmless.
