@@ -32,7 +32,7 @@ func envMap(env []string) map[string]string {
 
 func (r *privilegedRunner) Start(ctx context.Context, name, command string, env []string, workDir string) error {
 	_, err := r.client.Call(ctx, appctl.Request{
-		Method: appctl.MethodStartCurrent, AppID: name, Command: command, Env: envMap(env),
+		Method: appctl.MethodStartLegacy, AppID: name, Command: command, Env: envMap(env),
 	})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrStartFailed, err)

@@ -2,6 +2,8 @@ package appctl
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -146,6 +148,50 @@ func writeEnvFile(path string, env map[string]string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// StartLegacy imports the daemon's existing apps/<id> workdir into a release,
+// then starts that release. It is a migration bridge: the daemon keeps its
+// existing build pipeline, but app runtime files become app-owned and the
+// running process gets its own UID. The synthetic release id is derived from
+// the app id, not supplied by the caller.
+func (b *Backend) StartLegacy(ctx context.Context, appID, command string, env map[string]string) error {
+	legacy := b.Paths.appDir(appID)
+	if info, err := os.Lstat(legacy); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+		id := legacyReleaseID(appID)
+		dst := b.Paths.release(appID, id)
+		if err := b.validateTree(legacy); err != nil {
+			return err
+		}
+		_ = os.RemoveAll(dst)
+		if err := copyTreeSkip(legacy, dst, map[string]bool{"releases": true, "shared": true, "current": true}); err != nil {
+			return err
+		}
+		uid, gid, err := b.Users.Ensure(appID)
+		if err != nil {
+			return err
+		}
+		if err := b.chownTree(dst, uid, gid); err != nil {
+			return err
+		}
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			db := b.Paths.appData(appID) + suffix
+			if _, err := os.Lstat(db); err == nil {
+				if err := b.Chown(db, uid, gid); err != nil {
+					return err
+				}
+			}
+		}
+		if err := b.Promote(appID, id); err != nil {
+			return err
+		}
+	}
+	return b.StartCurrent(ctx, appID, command, env)
+}
+
+func legacyReleaseID(appID string) string {
+	sum := sha256.Sum256([]byte("legacy:" + appID))
+	return hex.EncodeToString(sum[:16])
 }
 
 // StartCurrent starts the release currently pointed to by current.

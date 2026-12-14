@@ -69,3 +69,32 @@ func TestRunBuildDropsCredentials(t *testing.T) {
 		t.Fatalf("credential = %+v", got)
 	}
 }
+
+func TestStartLegacyImportsWorkdir(t *testing.T) {
+	b := newTestBackend(t)
+	if err := b.Prepare(testAppID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.Paths.appDir(testAppID), "server.js"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var called bool
+	b.SetExec(func(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
+		called = true
+		return "active", nil
+	})
+	if err := b.StartLegacy(context.Background(), testAppID, "node server.js", nil); err != nil {
+		t.Fatalf("StartLegacy: %v", err)
+	}
+	if !called {
+		t.Fatal("systemd-run was not called")
+	}
+	id := legacyReleaseID(testAppID)
+	if _, err := os.Stat(filepath.Join(b.Paths.release(testAppID, id), "server.js")); err != nil {
+		t.Fatalf("release missing: %v", err)
+	}
+	target, err := os.Readlink(b.Paths.current(testAppID))
+	if err != nil || target != filepath.Join("releases", id) {
+		t.Fatalf("current = %q %v", target, err)
+	}
+}

@@ -181,11 +181,27 @@ func (b *Backend) CreateRelease(appID, deploymentID string) error {
 }
 
 func copyTree(src, dst string) error {
+	return copyTreeSkip(src, dst, nil)
+}
+
+func copyTreeSkip(src, dst string, skipTop map[string]bool) error {
 	return filepath.WalkDir(src, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if skipTop != nil {
+			top := strings.Split(rel, string(filepath.Separator))[0]
+			if skipTop[top] {
+				if entry.IsDir() && path != src {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -345,6 +361,8 @@ func (b *Backend) Dispatch(req Request) Response {
 		err = b.Start(context.Background(), req.AppID, req.DeploymentID, req.Command, req.Env)
 	case MethodStartCurrent:
 		err = b.StartCurrent(context.Background(), req.AppID, req.Command, req.Env)
+	case MethodStartLegacy:
+		err = b.StartLegacy(context.Background(), req.AppID, req.Command, req.Env)
 	case MethodStop:
 		err = b.Stop(context.Background(), req.AppID)
 	case MethodRestart:

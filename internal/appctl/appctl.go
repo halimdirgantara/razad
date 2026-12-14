@@ -27,6 +27,7 @@ const (
 	MethodRunBuild      Method = "run_build"
 	MethodStart         Method = "start"
 	MethodStartCurrent  Method = "start_current"
+	MethodStartLegacy   Method = "start_legacy"
 	MethodStop          Method = "stop"
 	MethodRestart       Method = "restart"
 	MethodStatus        Method = "status"
@@ -108,6 +109,10 @@ func ValidateRequest(r Request) error {
 			return fmt.Errorf("appctl: deployment id and command are required")
 		}
 	case MethodStartCurrent:
+		if r.Command == "" || r.DeploymentID != "" {
+			return fmt.Errorf("appctl: command is required")
+		}
+	case MethodStartLegacy:
 		if r.Command == "" || r.DeploymentID != "" {
 			return fmt.Errorf("appctl: command is required")
 		}
