@@ -4,6 +4,13 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.15
+
+Helper harus diperbarui bersama daemon. Helper memasang aturan nftables per UID
+(port daemon 8080 dan rentang 8000-8999), unit app mendapat CPU/memori/tasks
+limit, dan daemon merekonsiliasi status app saat start. Installer sekarang
+memasang `nftables`. Tanpa socket appctl, runner tetap lokal untuk development.
+
 ## v0.16.14
 
 ### Perbaikan appctl

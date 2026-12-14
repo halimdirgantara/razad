@@ -2,6 +2,32 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.15] - 2026-12-14
+
+### Added
+- **Startup reconciliation.** Apps whose row says `running` but whose systemd
+  unit is gone are marked `stopped` when the daemon starts.
+- **Per-app resource limits.** Transient app units now set `CPUQuota=200%`,
+  `MemoryMax=1G`, `TasksMax=512` and accounting.
+- **Per-UID network isolation.** The appctl helper installs nftables output
+  drops for each app UID to the daemon port (`8080`) and the app port range
+  (`8000-8999`).
+
+### Changed
+- **Deployment promotion moves into the helper.** A Git deploy no longer
+  renames the staging directory into `apps/<id>`; `start_deployment` imports
+  the stage into an app-owned release and points `current`.
+- **Privileged runner is the default when the appctl socket is configured.**
+  `process.New` selects it automatically; `RAZAD_PROCESS_RUNNER=local` still
+  forces the dev runner.
+- `scripts/install.sh` installs `nftables`.
+
+### Verified on the VM
+`iso-a` and `iso-b` run under UID 997/995 with `CPUQuotaPerSecUSec=2s`,
+`MemoryMax=1073741824`, and `TasksMax=512`; `iso-a` got `NET_BLOCKED timeout`
+connecting to `127.0.0.1:8080`; a stopped unit plus daemon restart changed the
+row to `stopped`.
+
 ## [0.16.14] - 2026-12-14
 
 ### Fixed
