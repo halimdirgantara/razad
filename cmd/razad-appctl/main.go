@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"github.com/razad/razad/internal/appctl"
@@ -33,6 +35,11 @@ func main() {
 		os.Exit(1)
 	}
 	backend.NginxDir = *nginxDir
+	if group, err := user.LookupGroup("razad"); err == nil {
+		if gid, err := strconv.Atoi(group.Gid); err == nil {
+			backend.RazadGID = gid
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(*socket), 0o755); err != nil {
 		slog.Error("create socket directory", "error", err)
 		os.Exit(1)

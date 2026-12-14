@@ -184,3 +184,24 @@ func TestRunBuildLegacyUsesStage(t *testing.T) {
 		t.Fatalf("stage artifact missing: %v", err)
 	}
 }
+
+func TestWriteEnvFileRejectsSymlink(t *testing.T) {
+	b := newTestBackend(t)
+	dir := filepath.Dir(b.Paths.envFile(testAppID))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, b.Paths.envFile(testAppID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeEnvFile(b.Paths.envFile(testAppID), map[string]string{"A": "1"}); err == nil {
+		t.Fatal("expected symlink rejection")
+	}
+	if got, _ := os.ReadFile(target); string(got) != "keep" {
+		t.Fatalf("target changed to %q", got)
+	}
+}

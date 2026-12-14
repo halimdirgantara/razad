@@ -133,6 +133,16 @@ func (r *Repository) DomainVerified(orgID, name string) (bool, error) {
 	return d.OrganizationID == orgID && d.Status == "active", nil
 }
 
+// PortInOrg reports whether a target port is registered to the organization.
+func (r *Repository) PortInOrg(orgID string, port int) (bool, error) {
+	var exists int
+	err := r.db.QueryRow(`SELECT 1 FROM domains WHERE organization_id = ? AND target_port = ? LIMIT 1`, orgID, port).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // SetStatus updates the domain status.
 func (r *Repository) SetStatus(id, status string) error {
 	_, err := r.db.Exec(

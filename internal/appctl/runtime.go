@@ -27,9 +27,14 @@ func defaultExec(ctx context.Context, dir string, cred *syscall.Credential, env 
 	cmd.Dir = dir
 	cmd.Env = env
 	if cred != nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred, Setpgid: true}
 	}
 	out, err := cmd.CombinedOutput()
+	if cred != nil && cmd.Process != nil {
+		// A build can daemonize a child and leave it holding the workdir; kill
+		// the whole process group before the caller copies artifacts back.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	return string(out), err
 }
 
@@ -80,10 +85,17 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 	if err != nil {
 		return err
 	}
-	for _, dir := range []string{b.Paths.tmpDir(appID), b.Paths.logDir(appID), filepath.Dir(b.Paths.envFile(appID))} {
-		if err := b.ensureDir(dir, 0o700, uid, gid); err != nil {
-			return err
-		}
+	if err := b.ensureDir(b.Paths.tmpDir(appID), 0o700, uid, gid); err != nil {
+		return err
+	}
+	if err := b.ensureDir(b.Paths.logDir(appID), 0o750, 0, b.RazadGID); err != nil {
+		return err
+	}
+	// appenv is shared by every app and is read by systemd as root. Keep it
+	// root-owned: an app must never be able to plant a symlink named
+	// <other-app>.env.
+	if err := b.ensureDir(filepath.Dir(b.Paths.envFile(appID)), 0o700, 0, 0); err != nil {
+		return err
 	}
 	release := b.Paths.release(appID, deploymentID)
 	if info, err := os.Lstat(release); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -93,18 +105,27 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 		return err
 	}
 	envFile := b.Paths.envFile(appID)
-	if err := os.MkdirAll(filepath.Dir(envFile), 0o700); err != nil {
-		return err
-	}
 	if err := writeEnvFile(envFile, env); err != nil {
 		return err
 	}
-	logDir := b.Paths.logDir(appID)
-	if err := os.MkdirAll(logDir, 0o750); err != nil {
+	logFile := b.Paths.logFile(appID)
+	if info, err := os.Lstat(logFile); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("appctl: log file is not a regular file")
+		}
+	} else if os.IsNotExist(err) {
+		f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o640)
+		if err != nil {
+			return err
+		}
+		_ = f.Close()
+	} else {
 		return err
 	}
-	logFile := b.Paths.logFile(appID)
-	if err := os.Chmod(logFile, 0o640); err != nil && !os.IsNotExist(err) {
+	if err := os.Chmod(logFile, 0o640); err != nil {
+		return err
+	}
+	if err := b.Chown(logFile, 0, b.RazadGID); err != nil {
 		return err
 	}
 	if err := b.ensureNetworkIsolation(ctx, uid); err != nil {
@@ -218,7 +239,7 @@ func writeEnvFile(path string, env map[string]string) error {
 		value := strings.ReplaceAll(env[key], "'", "'\\''")
 		fmt.Fprintf(&b, "%s='%s'\n", key, value)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
@@ -288,7 +309,7 @@ func (b *Backend) StartDeployment(ctx context.Context, appID, deploymentID, comm
 	if err != nil {
 		return err
 	}
-	if err := b.ensureDir(b.Paths.releases(appID), 0o700, uid, gid); err != nil {
+	if err := b.ensureDir(b.Paths.releases(appID), 0o700, 0, 0); err != nil {
 		return err
 	}
 	if err := b.chownTreeAllowSymlinks(dst, uid, gid); err != nil {
@@ -422,6 +443,11 @@ func (b *Backend) RunBuildLegacy(ctx context.Context, appID, command string, env
 		return "", -1, err
 	}
 	defer os.RemoveAll(sandbox)
+	// The app UID needs traverse permission to its own src, but must not list
+	// sibling build directories.
+	if err := os.Chmod(sandbox, 0o711); err != nil {
+		return "", -1, err
+	}
 	work := filepath.Join(sandbox, "src")
 	if err := copyTreeSkip(buildDir, work, map[string]bool{"releases": true, "shared": true, "current": true}); err != nil {
 		return "", -1, err

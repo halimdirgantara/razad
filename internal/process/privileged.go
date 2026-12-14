@@ -33,10 +33,22 @@ func envMap(env []string) map[string]string {
 
 func (r *privilegedRunner) Start(ctx context.Context, name, command string, env []string, workDir string) error {
 	_, err := r.client.Call(ctx, appctl.Request{
+		Method: appctl.MethodStartCurrent, AppID: name, Command: command, Env: envMap(env),
+	})
+	if err == nil {
+		return nil
+	}
+	// A first upload has no current symlink yet; import apps/<id> once. Any
+	// other failure must not fall back, or restart could replace a running
+	// release with an empty apps/<id> tree.
+	if !strings.Contains(err.Error(), "no current release") {
+		return fmt.Errorf("%w: %v", ErrStartFailed, err)
+	}
+	_, legacyErr := r.client.Call(ctx, appctl.Request{
 		Method: appctl.MethodStartLegacy, AppID: name, Command: command, Env: envMap(env),
 	})
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrStartFailed, err)
+	if legacyErr != nil {
+		return fmt.Errorf("%w: %v", ErrStartFailed, legacyErr)
 	}
 	return nil
 }
@@ -52,6 +64,11 @@ func (r *privilegedRunner) StartRelease(ctx context.Context, name, deploymentID,
 		return fmt.Errorf("%w: %v", ErrStartFailed, err)
 	}
 	return nil
+}
+
+// Remove deletes the helper-owned app tree after the row is gone.
+func (r *privilegedRunner) Remove(ctx context.Context, name string) error {
+	return r.client.Remove(ctx, name)
 }
 
 func (r *privilegedRunner) Stop(ctx context.Context, name string) error {

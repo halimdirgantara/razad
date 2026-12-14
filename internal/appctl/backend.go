@@ -22,6 +22,7 @@ type Backend struct {
 	Paths    Paths
 	Users    UserManager
 	NginxDir string
+	RazadGID int
 	Chown    func(path string, uid, gid int) error
 	Now      func() time.Time
 	exec     ExecFunc
@@ -225,7 +226,11 @@ func copyTreeSkip(src, dst string, skipTop map[string]bool) error {
 			return err
 		}
 		defer in.Close()
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		mode := info.Mode().Perm()
+		if mode == 0 {
+			mode = 0o600
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 		if err != nil {
 			return err
 		}
@@ -456,7 +461,11 @@ func copyTreeOutput(src, dst string) error {
 			return err
 		}
 		defer in.Close()
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		mode := info.Mode().Perm()
+		if mode == 0 {
+			mode = 0o600
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 		if err != nil {
 			return err
 		}

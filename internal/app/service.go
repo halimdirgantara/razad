@@ -719,9 +719,17 @@ func (s *Service) Delete(ctx context.Context, userID, appID string) error {
 	if err := s.repo.Delete(appID); err != nil {
 		return err
 	}
+	// The helper owns the releases/logs/env/data tree when privileged. Ask it
+	// first; ignored errors here are how orphaned app files survived delete.
+	if remover, ok := s.proc.(interface {
+		Remove(context.Context, string) error
+	}); ok {
+		if err := remover.Remove(ctx, appID); err != nil {
+			return fmt.Errorf("app: delete files: %w", err)
+		}
+	}
 	// The row is gone, so every path derived from the app id is unreachable.
-	// Remove the workdir, deploy staging/previous copies, generated .env and
-	// SQLite file too; otherwise deleted apps keep source and secrets on disk.
+	// Remove daemon-owned staging as well; otherwise deleted apps keep source.
 	s.removeAppFiles(appID)
 	return nil
 }

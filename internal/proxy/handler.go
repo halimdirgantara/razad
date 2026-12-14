@@ -18,6 +18,10 @@ type DomainLookup interface {
 	DomainVerified(orgID, name string) (bool, error)
 }
 
+type PortLookup interface {
+	PortInOrg(orgID string, port int) (bool, error)
+}
+
 type Handler struct {
 	svc     *Service
 	auditor *audit.Service
@@ -111,6 +115,13 @@ func (h *Handler) Apply(w http.ResponseWriter, r *http.Request) {
 			api.WriteError(w, http.StatusForbidden, "domain_not_verified", "verify the domain TXT record before applying proxy or TLS")
 			return
 		}
+		if ports, ok := h.domains.(PortLookup); ok {
+			owned, err := ports.PortInOrg(orgID, req.UpstreamPort)
+			if err != nil || !owned {
+				api.WriteError(w, http.StatusForbidden, "upstream_not_owned", "upstream port is not registered to this organization")
+				return
+			}
+		}
 	}
 	binding := Binding{
 		OrgID:        orgID,
@@ -171,6 +182,13 @@ func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 		if err != nil || !verified {
 			api.WriteError(w, http.StatusForbidden, "domain_not_verified", "verify the domain TXT record before applying proxy or TLS")
 			return
+		}
+		if ports, ok := h.domains.(PortLookup); ok {
+			owned, err := ports.PortInOrg(orgID, req.UpstreamPort)
+			if err != nil || !owned {
+				api.WriteError(w, http.StatusForbidden, "upstream_not_owned", "upstream port is not registered to this organization")
+				return
+			}
 		}
 	}
 	binding := Binding{

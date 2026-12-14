@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -234,6 +235,12 @@ func (c *Client) ApplyProxy(ctx context.Context, stem, config string) error {
 	return err
 }
 
+// Remove asks the helper to delete every app-owned release and runtime file.
+func (c *Client) Remove(ctx context.Context, appID string) error {
+	_, err := c.Call(ctx, Request{Method: MethodRemove, AppID: appID})
+	return err
+}
+
 // RollbackProxy asks the root helper to restore the last nginx backup.
 func (c *Client) RollbackProxy(ctx context.Context, stem string) error {
 	_, err := c.Call(ctx, Request{Method: MethodProxyRollback, Stem: stem})
@@ -252,7 +259,7 @@ func (c *Client) Call(ctx context.Context, req Request) (Response, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	} else {
-		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+		_ = conn.SetDeadline(time.Now().Add(requestTimeout(req)))
 	}
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
 		return Response{}, fmt.Errorf("appctl: encode: %w", err)
@@ -295,6 +302,10 @@ func ServeUnix(ctx context.Context, socket string, handle func(Request) Response
 		}
 		go func(c net.Conn) {
 			defer c.Close()
+			if !peerAllowedHook(c) {
+				_ = json.NewEncoder(c).Encode(Response{Error: "unauthorized_peer"})
+				return
+			}
 			var req Request
 			if err := json.NewDecoder(io.LimitReader(c, 1<<20)).Decode(&req); err != nil {
 				_ = json.NewEncoder(c).Encode(Response{Error: "bad_request"})
@@ -306,5 +317,49 @@ func ServeUnix(ctx context.Context, socket string, handle func(Request) Response
 			}
 			_ = json.NewEncoder(c).Encode(handle(req))
 		}(conn)
+	}
+}
+
+// peerAllowed limits the helper to root and the razad daemon account. Socket
+// mode is the first gate; SO_PEERCRED survives a misconfigured group.
+var peerAllowedHook = peerAllowed
+
+func peerAllowed(c net.Conn) bool {
+	uc, ok := c.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var cred *syscall.Ucred
+	if err := raw.Control(func(fd uintptr) {
+		cred, _ = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	}); err != nil || cred == nil {
+		return false
+	}
+	if cred.Uid == 0 {
+		return true
+	}
+	account, err := user.Lookup("razad")
+	if err != nil {
+		return false
+	}
+	uid, err := strconv.Atoi(account.Uid)
+	return err == nil && int(cred.Uid) == uid
+}
+
+func requestTimeout(req Request) time.Duration {
+	if req.TimeoutMS > 0 {
+		return time.Duration(req.TimeoutMS) * time.Millisecond
+	}
+	switch req.Method {
+	case MethodRunBuild, MethodRunBuildLegacy, MethodMigrate:
+		return 15 * time.Minute
+	case MethodProxyApply, MethodProxyRollback:
+		return 2 * time.Minute
+	default:
+		return 30 * time.Second
 	}
 }

@@ -25,7 +25,7 @@ func TestApplyProxyRestoresBackupWhenReloadFails(t *testing.T) {
 		}
 		return "", nil
 	})
-	err := b.ApplyProxy("org-1--app", "server { listen 80; }")
+	err := b.ApplyProxy("org-1--app", "server {\n    listen 80;\n    server_name example.com;\n}")
 	if err == nil {
 		t.Fatal("expected reload error")
 	}
@@ -51,11 +51,24 @@ func TestDispatchProxyApply(t *testing.T) {
 	b.SetExec(func(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
 		return "", nil
 	})
-	resp := b.Dispatch(Request{Method: MethodProxyApply, Stem: "org-1--dispatch", Config: "server { listen 80; }"})
+	resp := b.Dispatch(Request{Method: MethodProxyApply, Stem: "org-1--dispatch", Config: "server {\n    listen 80;\n    server_name example.com;\n}"})
 	if resp.Error != "" {
 		t.Fatalf("dispatch error = %s", resp.Error)
 	}
 	if _, err := os.Stat(filepath.Join(b.NginxDir, "sites-enabled", "org-1--dispatch.conf")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProxyConfigRejectsDangerousDirectives(t *testing.T) {
+	for _, cfg := range []string{
+		"server {\n    include /etc/shadow;\n}",
+		"server {\n    root /etc;\n}",
+		"server {\n    load_module /tmp/x.so;\n}",
+		"server {\n    ssl_certificate /etc/shadow;\n}",
+	} {
+		if err := validateProxyConfig(cfg); err == nil {
+			t.Fatalf("accepted dangerous config %q", cfg)
+		}
 	}
 }
