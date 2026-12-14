@@ -15,6 +15,7 @@ import (
 // DomainLookup checks that a domain belongs to an organization.
 type DomainLookup interface {
 	DomainInOrg(orgID, name string) (bool, error)
+	DomainVerified(orgID, name string) (bool, error)
 }
 
 type Handler struct {
@@ -105,6 +106,11 @@ func (h *Handler) Apply(w http.ResponseWriter, r *http.Request) {
 			api.WriteError(w, http.StatusForbidden, "domain_not_owned", "the domain does not belong to this organization")
 			return
 		}
+		verified, err := h.domains.DomainVerified(orgID, req.Domain)
+		if err != nil || !verified {
+			api.WriteError(w, http.StatusForbidden, "domain_not_verified", "verify the domain TXT record before applying proxy or TLS")
+			return
+		}
 	}
 	binding := Binding{
 		OrgID:        orgID,
@@ -159,6 +165,11 @@ func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 		ok, err := h.domains.DomainInOrg(orgID, req.Domain)
 		if err != nil || !ok {
 			api.WriteError(w, http.StatusForbidden, "domain_not_owned", "the domain does not belong to this organization")
+			return
+		}
+		verified, err := h.domains.DomainVerified(orgID, req.Domain)
+		if err != nil || !verified {
+			api.WriteError(w, http.StatusForbidden, "domain_not_verified", "verify the domain TXT record before applying proxy or TLS")
 			return
 		}
 	}

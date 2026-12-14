@@ -13,8 +13,16 @@ import (
 
 // Handler exposes SSL/certbot endpoints.
 type Handler struct {
-	svc *Service
+	svc      *Service
+	verifier DomainVerifier
 }
+
+// DomainVerifier checks DNS ownership before certificate issuance.
+type DomainVerifier interface {
+	DomainVerified(orgID, name string) (bool, error)
+}
+
+func (h *Handler) SetDomainVerifier(v DomainVerifier) { h.verifier = v }
 
 // NewHandler creates an SSL HTTP handler.
 func NewHandler(svc *Service) *Handler {
@@ -52,6 +60,13 @@ func (h *Handler) Issue(w http.ResponseWriter, r *http.Request) {
 	if orgID == "" {
 		api.WriteError(w, http.StatusBadRequest, "missing_org", "no active organization")
 		return
+	}
+	if h.verifier != nil {
+		ok, err := h.verifier.DomainVerified(orgID, req.Domain)
+		if err != nil || !ok {
+			api.WriteError(w, http.StatusForbidden, "domain_not_verified", "verify the domain TXT record before issuing TLS")
+			return
+		}
 	}
 	cert, err := h.svc.Issue(r.Context(), userID, orgID, req)
 	if err != nil {

@@ -147,10 +147,8 @@
 			? `${location.hostname}:8080`
 			: location.host;
 		const url = new URL(`${protocol}//${host}/ws`);
-		const token = localStorage.getItem('razad_token');
-		if (token) url.searchParams.set('token', token);
 		url.searchParams.set('app', appId);
-		return url.toString();
+		return { url: url.toString(), token: localStorage.getItem('razad_token') };
 	}
 
 	function connectLiveLogs() {
@@ -158,7 +156,8 @@
 			liveWs.onclose = null;
 			liveWs.close();
 		}
-		const ws = new WebSocket(liveWsUrl());
+		const target = liveWsUrl();
+		const ws = new WebSocket(target.url, target.token ? [`bearer.${target.token}`] : []);
 		liveWs = ws;
 		liveError = '';
 

@@ -20,9 +20,9 @@
 		const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 		const token = localStorage.getItem('razad_token');
 		if (!token) return;
-		const url = `${protocol}//${location.host}/ws?token=${encodeURIComponent(token)}`;
+		const url = `${protocol}//${location.host}/ws`;
 
-		ws = new WebSocket(url);
+		ws = new WebSocket(url, token ? [`bearer.${token}`] : []);
 
 		ws.onopen = () => { connected = true; };
 

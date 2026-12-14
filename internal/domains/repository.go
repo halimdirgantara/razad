@@ -1,7 +1,9 @@
 package domains
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 )
 
@@ -15,7 +17,7 @@ func NewRepository(db *sql.DB) *Repository {
 	return &Repository{db: db}
 }
 
-const domainColumns = `id, organization_id, name, target_port, tls_enabled, status, created_at, updated_at`
+const domainColumns = `id, organization_id, name, target_port, tls_enabled, status, verification_token, created_at, updated_at`
 
 // Create inserts a new domain record.
 func (r *Repository) Create(orgID, name string, targetPort int, tlsEnabled bool) (*Domain, error) {
@@ -24,12 +26,17 @@ func (r *Repository) Create(orgID, name string, targetPort int, tlsEnabled bool)
 	if tlsEnabled {
 		tlsInt = 1
 	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, fmt.Errorf("domains: token: %w", err)
+	}
+	d.VerificationToken = hex.EncodeToString(raw)
 	err := r.db.QueryRow(
-		`INSERT INTO domains (id, organization_id, name, target_port, tls_enabled, status, created_at, updated_at)
-		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, 'pending', datetime('now'), datetime('now'))
+		`INSERT INTO domains (id, organization_id, name, target_port, tls_enabled, status, verification_token, created_at, updated_at)
+		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, 'pending', ?, datetime('now'), datetime('now'))
 		 RETURNING `+domainColumns,
-		orgID, name, targetPort, tlsInt,
-	).Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+		orgID, name, targetPort, tlsInt, d.VerificationToken,
+	).Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.VerificationToken, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("domains: create: %w", err)
 	}
@@ -40,9 +47,9 @@ func (r *Repository) Create(orgID, name string, targetPort int, tlsEnabled bool)
 func (r *Repository) FindByIDForOrg(orgID, id string) (*Domain, error) {
 	d := &Domain{}
 	err := r.db.QueryRow(
-		`SELECT id, organization_id, name, target_port, tls_enabled, status, created_at, updated_at
+		`SELECT `+domainColumns+`
 		 FROM domains WHERE id = ? AND organization_id = ?`, id, orgID,
-	).Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+	).Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.VerificationToken, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +60,7 @@ func (r *Repository) FindByID(id string) (*Domain, error) {
 	d := &Domain{}
 	err := r.db.QueryRow(
 		`SELECT `+domainColumns+` FROM domains WHERE id = ?`, id,
-	).Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+	).Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.VerificationToken, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("domains: find by id: %w", err)
 	}
@@ -65,7 +72,7 @@ func (r *Repository) FindByName(name string) (*Domain, error) {
 	d := &Domain{}
 	err := r.db.QueryRow(
 		`SELECT `+domainColumns+` FROM domains WHERE name = ?`, name,
-	).Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.CreatedAt, &d.UpdatedAt)
+	).Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.VerificationToken, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("domains: find by name: %w", err)
 	}
@@ -84,7 +91,7 @@ func (r *Repository) ListForOrg(orgID string) ([]Domain, error) {
 	var out []Domain
 	for rows.Next() {
 		var d Domain
-		if err := rows.Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.OrganizationID, &d.Name, &d.TargetPort, &d.TLSEnabled, &d.Status, &d.VerificationToken, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("domains: list scan: %w", err)
 		}
 		out = append(out, d)
@@ -115,6 +122,15 @@ func (r *Repository) Update(id string, targetPort *int, tlsEnabled *bool) (*Doma
 		return nil, fmt.Errorf("domains: update: %w", err)
 	}
 	return d, nil
+}
+
+// DomainVerified reports whether name belongs to org and is active.
+func (r *Repository) DomainVerified(orgID, name string) (bool, error) {
+	d, err := r.FindByName(name)
+	if err != nil {
+		return false, err
+	}
+	return d.OrganizationID == orgID && d.Status == "active", nil
 }
 
 // SetStatus updates the domain status.

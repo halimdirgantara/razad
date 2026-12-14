@@ -7,24 +7,28 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Handler exposes auth-related HTTP endpoints.
 type Handler struct {
-	svc              *Service
-	limiter          *Limiter
-	ipLimiter        *Limiter
-	registrationOpen bool
+	svc                 *Service
+	limiter             *Limiter
+	ipLimiter           *Limiter
+	registrationOpen    bool
+	registrationLimiter *Limiter
+	inviteToken         string
 }
 
 // NewHandler creates an auth HTTP handler. Login attempts are throttled per
 // client address and account: five wrong passwords in five minutes.
 func NewHandler(svc *Service) *Handler {
 	return &Handler{
-		svc:              svc,
-		limiter:          NewLimiter(DefaultMaxAttempts, DefaultWindow),
-		ipLimiter:        NewLimiter(30, DefaultWindow),
-		registrationOpen: true,
+		svc:                 svc,
+		limiter:             NewLimiter(DefaultMaxAttempts, DefaultWindow),
+		ipLimiter:           NewLimiter(30, DefaultWindow),
+		registrationOpen:    true,
+		registrationLimiter: NewLimiter(5, time.Hour),
 	}
 }
 
@@ -34,6 +38,9 @@ func (h *Handler) SetLimiter(l *Limiter) { h.limiter = l }
 // SetRegistrationOpen controls public signup. A closed instance still allows
 // existing accounts; it only refuses this route.
 func (h *Handler) SetRegistrationOpen(open bool) { h.registrationOpen = open }
+
+// SetInviteToken requires a matching invite value when set.
+func (h *Handler) SetInviteToken(token string) { h.inviteToken = strings.TrimSpace(token) }
 
 // RegistrationOpen interprets RAZAD_REGISTRATION. Only the explicit "open"
 // value (or unset) enables signup; unknown values fail closed.
@@ -162,14 +169,30 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
 		return
 	}
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if ip == "" {
+		ip = r.RemoteAddr
+	}
+	key := "register|" + strings.ToLower(ip)
+	if allowed, wait := h.registrationLimiter.Allow(key); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(wait.Seconds()))))
+		writeError(w, http.StatusTooManyRequests, "too_many_registrations", "too many registration attempts")
+		return
+	}
+	h.registrationLimiter.Fail(key)
 
 	var req struct {
 		Name     string `json:"name"`
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Invite   string `json:"invite"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+		return
+	}
+	if h.inviteToken != "" && req.Invite != h.inviteToken {
+		writeError(w, http.StatusForbidden, "invite_required", "a valid invite is required")
 		return
 	}
 	nama := strings.TrimSpace(req.Name)

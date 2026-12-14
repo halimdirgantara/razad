@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
+	"strings"
 
 	"github.com/razad/razad/internal/audit"
 )
@@ -21,9 +23,10 @@ var hostnameRegex = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.
 
 // Service handles domain-related business logic.
 type Service struct {
-	repo  *Repository
-	audit *audit.Service
-	apps  AppChecker
+	repo      *Repository
+	audit     *audit.Service
+	apps      AppChecker
+	lookupTXT func(name string) ([]string, error)
 }
 
 // AppChecker reports whether an application belongs to an organization.
@@ -36,8 +39,11 @@ func (s *Service) SetAppChecker(a AppChecker) { s.apps = a }
 
 // NewService creates a domain service.
 func NewService(repo *Repository) *Service {
-	return &Service{repo: repo}
+	return &Service{repo: repo, lookupTXT: net.LookupTXT}
 }
+
+// SetTXTLookup replaces DNS TXT lookup in tests.
+func (s *Service) SetTXTLookup(fn func(name string) ([]string, error)) { s.lookupTXT = fn }
 
 // SetAuditor attaches an audit recorder.
 func (s *Service) SetAuditor(auditor *audit.Service) {
@@ -190,6 +196,41 @@ func (s *Service) Unbind(ctx context.Context, userID, orgID, domainID, appID str
 	}
 	s.record(ctx, userID, "domain.unbind", "domain", domainID, map[string]any{"app_id": appID})
 	return nil
+}
+
+// Verify checks the _razad.<domain> TXT record and activates the domain.
+func (s *Service) Verify(ctx context.Context, userID, orgID, id string) (*Domain, error) {
+	d, err := s.Get(userID, orgID, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.lookupTXT == nil {
+		s.lookupTXT = net.LookupTXT
+	}
+	txts, err := s.lookupTXT("_razad." + d.Name)
+	if err != nil {
+		return nil, fmt.Errorf("domain: TXT lookup failed: %w", err)
+	}
+	for _, value := range txts {
+		if strings.TrimSpace(value) == d.VerificationToken && d.VerificationToken != "" {
+			if err := s.repo.SetStatus(d.ID, "active"); err != nil {
+				return nil, err
+			}
+			d.Status = "active"
+			s.record(ctx, userID, "domain.verify", "domain", d.ID, map[string]any{"name": d.Name})
+			return d, nil
+		}
+	}
+	return nil, fmt.Errorf("domain: TXT record does not match")
+}
+
+// DomainVerified reports whether a domain belongs to org and is active.
+func (s *Service) DomainVerified(orgID, name string) (bool, error) {
+	d, err := s.repo.FindByName(name)
+	if err != nil {
+		return false, err
+	}
+	return d.OrganizationID == orgID && d.Status == "active", nil
 }
 
 // SetStatus updates a domain's lifecycle status.

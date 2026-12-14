@@ -110,6 +110,25 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusOK, dwb)
 }
 
+// Verify handles POST /api/v1/domains/{id}/verify.
+func (h *Handler) Verify(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		api.WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
+		return
+	}
+	id := extractID(r.URL.Path, "/api/v1/domains/")
+	if id == "" {
+		api.WriteError(w, http.StatusBadRequest, "invalid_path", "missing domain id")
+		return
+	}
+	d, err := h.svc.Verify(r.Context(), h.userID(r), orgIDForUser(r), id)
+	if err != nil {
+		api.WriteError(w, http.StatusBadRequest, "verification_failed", err.Error())
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, d)
+}
+
 // Update handles PATCH /api/v1/domains/{id}.
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPatch {

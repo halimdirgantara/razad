@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"encoding/json"
+	"os"
 	"sync"
 	"time"
 )
@@ -22,6 +24,7 @@ type Limiter struct {
 	batas     int
 	jendela   time.Duration
 	now       func() time.Time
+	path      string
 }
 
 type hitungan struct {
@@ -38,6 +41,17 @@ func NewLimiter(batas int, jendela time.Duration) *Limiter {
 		jendela:   jendela,
 		now:       time.Now,
 	}
+}
+
+// NewFileLimiter persists counters to path so a restart does not clear the
+// login throttle.
+func NewFileLimiter(path string, batas int, jendela time.Duration) *Limiter {
+	l := NewLimiter(batas, jendela)
+	l.path = path
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &l.percobaan)
+	}
+	return l
 }
 
 // Allow reports whether a login attempt may proceed, and how long the caller
@@ -76,10 +90,12 @@ func (l *Limiter) Fail(key string) {
 	h, ada := l.percobaan[key]
 	if !ada || sekarang.Sub(h.pertama) >= l.jendela {
 		l.percobaan[key] = &hitungan{gagal: 1, pertama: sekarang, terakhir: sekarang}
+		l.persistLocked()
 		return
 	}
 	h.gagal++
 	h.terakhir = sekarang
+	l.persistLocked()
 }
 
 // Reset forgets a key after a successful login.
@@ -87,6 +103,21 @@ func (l *Limiter) Reset(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.percobaan, key)
+	l.persistLocked()
+}
+
+func (l *Limiter) persistLocked() {
+	if l.path == "" {
+		return
+	}
+	data, err := json.Marshal(l.percobaan)
+	if err != nil {
+		return
+	}
+	tmp := l.path + ".tmp"
+	if os.WriteFile(tmp, data, 0o600) == nil {
+		_ = os.Rename(tmp, l.path)
+	}
 }
 
 // Len reports how many keys are tracked, for tests and metrics.

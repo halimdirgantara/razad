@@ -44,3 +44,18 @@ func TestProxyStemRejectsPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchProxyApply(t *testing.T) {
+	b := newTestBackend(t)
+	b.NginxDir = t.TempDir()
+	b.SetExec(func(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
+		return "", nil
+	})
+	resp := b.Dispatch(Request{Method: MethodProxyApply, Stem: "org-1--dispatch", Config: "server { listen 80; }"})
+	if resp.Error != "" {
+		t.Fatalf("dispatch error = %s", resp.Error)
+	}
+	if _, err := os.Stat(filepath.Join(b.NginxDir, "sites-enabled", "org-1--dispatch.conf")); err != nil {
+		t.Fatal(err)
+	}
+}

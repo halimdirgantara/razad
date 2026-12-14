@@ -7,14 +7,15 @@ import "time"
 
 // Domain is a registered DNS name that can be routed by the proxy.
 type Domain struct {
-	ID             string    `json:"id" db:"id"`
-	OrganizationID string    `json:"organization_id" db:"organization_id"`
-	Name           string    `json:"name" db:"name"`
-	TargetPort     int       `json:"target_port" db:"target_port"`
-	TLSEnabled     bool      `json:"tls_enabled" db:"tls_enabled"`
-	Status         string    `json:"status" db:"status"` // pending, active, failed
-	CreatedAt      time.Time `json:"created_at" db:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at" db:"updated_at"`
+	ID                string    `json:"id" db:"id"`
+	OrganizationID    string    `json:"organization_id" db:"organization_id"`
+	Name              string    `json:"name" db:"name"`
+	TargetPort        int       `json:"target_port" db:"target_port"`
+	TLSEnabled        bool      `json:"tls_enabled" db:"tls_enabled"`
+	Status            string    `json:"status" db:"status"` // pending, active, failed
+	VerificationToken string    `json:"verification_token" db:"verification_token"`
+	CreatedAt         time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // Binding links a domain to an app on a specific port.

@@ -154,6 +154,8 @@ func main() {
 	authRepo := auth.NewRepository(db)
 	authSvc := auth.NewService(authRepo, cfg.Auth.SessionTTLMinutes)
 	authHandler := auth.NewHandler(authSvc)
+	authHandler.SetLimiter(auth.NewFileLimiter(filepath.Join(cfg.DataDir, "login-throttle.json"), auth.DefaultMaxAttempts, auth.DefaultWindow))
+	authHandler.SetInviteToken(os.Getenv("RAZAD_REGISTRATION_TOKEN"))
 	authHandler.SetRegistrationOpen(auth.RegistrationOpen(os.Getenv("RAZAD_REGISTRATION")))
 	authMiddleware := auth.Middleware(authSvc)
 
@@ -241,7 +243,11 @@ func main() {
 	dbHandler := database.NewHandler(dbSvc)
 
 	// --- Proxy ---
-	proxySvc := proxy.NewService(filepath.Join(cfg.DataDir, "nginx"))
+	proxyBase := filepath.Join(cfg.DataDir, "nginx")
+	if socket := os.Getenv("RAZAD_APPCTL_SOCKET"); socket != "" {
+		proxyBase = "/etc/nginx"
+	}
+	proxySvc := proxy.NewService(proxyBase)
 	proxySvc.SetForbiddenPorts(cfg.Port)
 	if socket := os.Getenv("RAZAD_APPCTL_SOCKET"); socket != "" {
 		proxySvc.SetHelper(appctl.NewClient(socket))
@@ -262,6 +268,7 @@ func main() {
 	domainSvc.SetAppChecker(appRepo)
 	domainHandler := domains.NewHandler(domainSvc)
 	proxyHandler.SetDomainLookup(domainRepo)
+	sslHandler.SetDomainVerifier(domainRepo)
 
 	// --- Deployments ---
 	deploymentSvc := deployments.NewService(deployments.NewAppAdapter(appRepo, appSvc))
@@ -669,6 +676,8 @@ func main() {
 	protected.Handle("/api/v1/domains/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		switch {
+		case hasSuffix(path, "/verify") && r.Method == http.MethodPost:
+			domainHandler.Verify(w, r)
 		case hasSuffix(path, "/bind") && r.Method == http.MethodPost:
 			domainHandler.Bind(w, r)
 		case hasSuffix(path, "/unbind") && r.Method == http.MethodPost:

@@ -8,9 +8,9 @@ class WebSocketClient {
 	connect(token: string): void {
 		this.token = token;
 		const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-		const url = `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
+		const url = `${protocol}//${window.location.host}/ws`;
 
-		this.ws = new WebSocket(url);
+		this.ws = new WebSocket(url, [`bearer.${token}`]);
 		this.ws.onmessage = (event) => {
 			try {
 				const msg = JSON.parse(event.data);

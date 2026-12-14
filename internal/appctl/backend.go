@@ -401,6 +401,10 @@ func (b *Backend) Dispatch(req Request) Response {
 		}
 	case MethodPromote:
 		err = b.Promote(req.AppID, req.DeploymentID)
+	case MethodProxyApply:
+		err = b.ApplyProxy(req.Stem, req.Config)
+	case MethodProxyRollback:
+		err = b.RollbackProxy(req.Stem)
 	case MethodMigrate, MethodPing:
 		err = fmt.Errorf("not implemented in this slice")
 	}

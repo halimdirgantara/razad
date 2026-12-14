@@ -223,3 +223,28 @@ func TestDomainNameRejectsLongLabel(t *testing.T) {
 		t.Errorf("expected ErrInvalidName for long label, got %v", err)
 	}
 }
+
+func TestVerifyDomainTXT(t *testing.T) {
+	svc := newTestService(t)
+	d, err := svc.Create(context.Background(), testUserID, testOrgID, "verify.example.com", 3000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.VerificationToken == "" {
+		t.Fatal("missing verification token")
+	}
+	svc.SetTXTLookup(func(name string) ([]string, error) {
+		if name != "_razad."+d.Name {
+			t.Fatalf("lookup = %q", name)
+		}
+		return []string{"wrong", d.VerificationToken}, nil
+	})
+	got, err := svc.Verify(context.Background(), testUserID, testOrgID, d.ID)
+	if err != nil || got.Status != "active" {
+		t.Fatalf("verify = %+v %v", got, err)
+	}
+	ok, err := svc.DomainVerified(testOrgID, d.Name)
+	if err != nil || !ok {
+		t.Fatalf("DomainVerified = %v %v", ok, err)
+	}
+}
