@@ -2,6 +2,13 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.24] - 2026-12-15
+
+### Fixed
+- **The daemon can read app logs again.** `logs/` was `root:root 0700`, so the
+  `razad` process could not traverse to `logs/<id>`. The parent is now
+  `root:razad 0750` (leaf `0640 root:razad`) and is repaired on every start.
+
 ## [0.16.23] - 2026-12-15
 
 ### Fixed
