@@ -799,13 +799,19 @@ func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, s
 		return nil, fmt.Errorf("app: upload too large (%d > %d bytes)", size, MaxUploadBytes)
 	}
 
-	// Extract into a sibling temp directory first. Never remove the current
-	// source until the new archive has been fully validated and extracted.
-	appsDir := filepath.Join(s.dataDir, "apps")
-	if err := os.MkdirAll(appsDir, 0o755); err != nil {
+	// Extract in the daemon-owned inbox; the helper imports it into the app
+	// tree. Without the helper (local/dev runner) fall back to apps/<id>.
+	importer, privileged := s.proc.(interface {
+		ImportSource(context.Context, string) error
+	})
+	workRoot := filepath.Join(s.dataDir, "apps")
+	if privileged {
+		workRoot = filepath.Join(s.dataDir, "inbox", appID)
+	}
+	if err := os.MkdirAll(workRoot, 0o700); err != nil {
 		return nil, fmt.Errorf("app: prepare workdir: %w", err)
 	}
-	tmpRoot, err := os.MkdirTemp(appsDir, appID+".upload-")
+	tmpRoot, err := os.MkdirTemp(workRoot, "upload-")
 	if err == nil {
 		_ = os.Chmod(tmpRoot, 0o700)
 	}
@@ -829,9 +835,20 @@ func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, s
 		return nil, fmt.Errorf("app: archive contained no files")
 	}
 
-	target := filepath.Join(appsDir, appID)
-	if err := replaceSourceEntries(target, sourceDir); err != nil {
-		return nil, fmt.Errorf("app: replace source: %w", err)
+	if privileged {
+		inboxSource := filepath.Join(workRoot, "source")
+		_ = os.RemoveAll(inboxSource)
+		if err := os.Rename(sourceDir, inboxSource); err != nil {
+			return nil, fmt.Errorf("app: stage inbox source: %w", err)
+		}
+		if err := importer.ImportSource(context.Background(), appID); err != nil {
+			return nil, fmt.Errorf("app: import source: %w", err)
+		}
+	} else {
+		target := filepath.Join(s.dataDir, "apps", appID)
+		if err := replaceSourceEntries(target, sourceDir); err != nil {
+			return nil, fmt.Errorf("app: replace source: %w", err)
+		}
 	}
 
 	if err := s.repo.SetSourceType(appID, "upload"); err != nil {

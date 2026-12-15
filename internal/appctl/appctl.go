@@ -242,6 +242,12 @@ func (c *Client) Prepare(ctx context.Context, appID string) error {
 }
 
 // Remove asks the helper to delete every app-owned release and runtime file.
+// ImportSource promotes the daemon-written inbox slot into apps/<id>/source.
+func (c *Client) ImportSource(ctx context.Context, appID string) error {
+	_, err := c.Call(ctx, Request{Method: MethodReplaceSource, AppID: appID})
+	return err
+}
+
 func (c *Client) Remove(ctx context.Context, appID string) error {
 	_, err := c.Call(ctx, Request{Method: MethodRemove, AppID: appID})
 	return err

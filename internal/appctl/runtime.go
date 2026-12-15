@@ -2,6 +2,7 @@ package appctl
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -264,11 +265,15 @@ func writeEnvFile(path string, env map[string]string) error {
 // the app id, not supplied by the caller.
 func (b *Backend) StartLegacy(ctx context.Context, appID, command string, env map[string]string) error {
 	legacy := b.Paths.appDir(appID)
+	sourceDir := b.Paths.source(appID)
+	if nonEmptyDir(sourceDir) {
+		legacy = sourceDir
+	}
 	if info, err := os.Lstat(legacy); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
 		id := legacyReleaseID(appID)
 		dst := b.Paths.release(appID, id)
 		_ = os.RemoveAll(dst)
-		if err := copyTreeSkip(legacy, dst, map[string]bool{"releases": true, "shared": true, "current": true}); err != nil {
+		if err := copyTreeSkip(legacy, dst, map[string]bool{"releases": true, "shared": true, "current": true, "source": true}); err != nil {
 			return err
 		}
 		uid, gid, err := b.Users.Ensure(appID)
@@ -326,6 +331,15 @@ func (b *Backend) StartDeployment(ctx context.Context, appID, deploymentID, comm
 		return err
 	}
 	return b.StartCurrent(ctx, appID, command, env)
+}
+
+func nonEmptyDir(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	entries, err := os.ReadDir(path)
+	return err == nil && len(entries) > 0
 }
 
 func legacyReleaseID(appID string) string {
@@ -429,10 +443,12 @@ func (b *Backend) RunBuild(ctx context.Context, appID, deploymentID, command str
 func (b *Backend) RunBuildLegacy(ctx context.Context, appID, command string, env map[string]string, timeout time.Duration) (string, int, error) {
 	legacy := b.Paths.appDir(appID)
 	// A Git deploy builds in apps/<id>.stage-<deploymentID>; uploaded apps
-	// build directly in apps/<id>. Exactly one stage is expected at a time.
+	// build from the helper-imported source/ tree when present.
 	buildDir := legacy
 	if stages, _ := filepath.Glob(legacy + ".stage-*"); len(stages) == 1 {
 		buildDir = stages[0]
+	} else if nonEmptyDir(b.Paths.source(appID)) {
+		buildDir = b.Paths.source(appID)
 	}
 	info, err := os.Lstat(buildDir)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -494,6 +510,9 @@ func (b *Backend) runBuildShell(ctx context.Context, dir string, cred *syscall.C
 	if b.exec != nil {
 		return b.run(ctx, dir, cred, env, "/bin/sh", "-lc", command)
 	}
+	if _, err := os.Stat("/usr/bin/systemd-run"); err == nil {
+		return b.runBuildUnit(ctx, dir, cred, env, command)
+	}
 	cpu := int(timeout.Seconds()) + 1
 	if cpu < 1 || cpu > 300 {
 		cpu = 300
@@ -501,6 +520,42 @@ func (b *Backend) runBuildShell(ctx context.Context, dir string, cred *syscall.C
 	return b.run(ctx, dir, cred, env, "/usr/bin/prlimit",
 		"--as=2147483648", "--nproc=512", fmt.Sprintf("--cpu=%d", cpu), "--",
 		"/bin/sh", "-lc", command)
+}
+
+// runBuildUnit runs the build in a transient unit with KillMode=control-group.
+// The build may spawn setsid children; systemctl stop after the main process
+// exits kills the whole cgroup before artifacts are copied back.
+func (b *Backend) runBuildUnit(ctx context.Context, dir string, cred *syscall.Credential, env []string, command string) (string, error) {
+	var random [6]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", err
+	}
+	unit := "razad-build-" + hex.EncodeToString(random[:])
+	args := []string{
+		"--unit=" + unit,
+		"--wait",
+		"--pipe",
+		"--collect",
+		"--property=KillMode=control-group",
+		"--property=TimeoutStopSec=10",
+		"--working-directory=" + dir,
+	}
+	if cred != nil {
+		args = append(args, fmt.Sprintf("--uid=%d", cred.Uid), fmt.Sprintf("--gid=%d", cred.Gid))
+	}
+	for _, item := range env {
+		args = append(args, "--setenv="+item)
+	}
+	args = append(args, "--", "/bin/sh", "-lc", command)
+	out, runErr := b.run(ctx, "", nil, nil, "/usr/bin/systemd-run", args...)
+
+	// Even if the client timed out, make sure the unit's whole cgroup is gone.
+	cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, _ = b.run(cleanup, "", nil, nil, "systemctl", "kill", "--kill-whom=all", unit)
+	_, _ = b.run(cleanup, "", nil, nil, "systemctl", "stop", unit)
+	_, _ = b.run(cleanup, "", nil, nil, "systemctl", "reset-failed", unit)
+	return out, runErr
 }
 
 func appEnvList(work string, env map[string]string) []string {

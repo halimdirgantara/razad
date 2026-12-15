@@ -94,6 +94,9 @@ func (b *Backend) Prepare(appID string) error {
 		if item.path == b.Paths.releases(appID) {
 			itemUID, itemGID = 0, 0
 		}
+		if item.path == b.Paths.inbox(appID) {
+			itemUID, itemGID = b.DaemonUID, b.RazadGID
+		}
 		if err := b.ensureDir(item.path, item.mode, itemUID, itemGID); err != nil {
 			return err
 		}

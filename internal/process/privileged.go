@@ -36,6 +36,10 @@ func (r *privilegedRunner) Prepare(ctx context.Context, name string) error {
 	return r.client.Prepare(ctx, name)
 }
 
+func (r *privilegedRunner) ImportSource(ctx context.Context, name string) error {
+	return r.client.ImportSource(ctx, name)
+}
+
 func (r *privilegedRunner) Start(ctx context.Context, name, command string, env []string, workDir string) error {
 	_, err := r.client.Call(ctx, appctl.Request{
 		Method: appctl.MethodStartCurrent, AppID: name, Command: command, Env: envMap(env),

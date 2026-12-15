@@ -2,6 +2,22 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.27] - 2026-12-15
+
+### Changed
+- **Upload source goes through the helper inbox.** Uploads extract into the
+  daemon-owned `inbox/<appID>/source`, then `ImportSource` promotes it to the
+  app-owned `apps/<id>/source`; the daemon no longer writes source into the app
+  tree. Legacy top-level uploads remain readable.
+- **Builds run in a transient systemd unit.** `systemd-run --unit razad-build-…
+  --wait --pipe` uses `KillMode=control-group`; after the client returns or
+  times out, the helper stops the unit so `setsid` children are killed before
+  artifacts are copied back.
+
+### Fixed
+- Prefer `apps/<id>/source` for legacy start/build when present, preserving
+  existing top-level upload layouts.
+
 ## [0.16.26] - 2026-12-15
 
 ### Fixed

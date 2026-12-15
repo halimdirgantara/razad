@@ -4,6 +4,13 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.27
+
+Upload kini masuk ke `inbox/<appID>/source` milik daemon lalu helper
+memindahkannya ke `apps/<id>/source`. Build berjalan di unit systemd transient
+(`razad-build-*`) dengan `KillMode=control-group`, dan helper mematikan seluruh
+cgroup sebelum menyalin artifact. Runner `local` tetap memakai alur lama.
+
 ## v0.16.26
 
 Migrasi `0014_app_ports` memberi setiap app port loopback unik mulai 3000
