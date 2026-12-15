@@ -4,6 +4,11 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.29
+
+Clone Git kini ditulis ke `inbox/<appID>/release/<deploymentID>`; helper
+membangun dari slot itu dan `StartDeployment` mengimpor ke release.
+
 ## v0.16.28
 
 Start-up tidak lagi mengubah data root menjadi `0700`; root tetap `0711` agar

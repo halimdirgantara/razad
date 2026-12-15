@@ -349,6 +349,9 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 		// Clone/build into a staging directory so a failed clone never removes
 		// the release that is still serving traffic.
 		stageDir = filepath.Join(s.dataDir, "apps", appID+".stage-"+deployment.ID)
+		if _, ok := s.proc.(releaseStarter); ok {
+			stageDir = filepath.Join(s.dataDir, "inbox", appID, "release", deployment.ID)
+		}
 		if err := os.RemoveAll(stageDir); err != nil {
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("prepare workspace: %v", err))
 		}

@@ -310,7 +310,12 @@ func (b *Backend) StartDeployment(ctx context.Context, appID, deploymentID, comm
 	}
 	src := b.Paths.appDir(appID) + ".stage-" + deploymentID
 	if info, err := os.Lstat(src); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("appctl: staging directory missing")
+		inboxStage := b.Paths.inboxRelease(appID, deploymentID)
+		if inboxInfo, inboxErr := os.Lstat(inboxStage); inboxErr == nil && inboxInfo.IsDir() && inboxInfo.Mode()&os.ModeSymlink == 0 {
+			src = inboxStage
+		} else {
+			return fmt.Errorf("appctl: staging directory missing")
+		}
 	}
 	dst := b.Paths.release(appID, deploymentID)
 	_ = os.RemoveAll(dst)
@@ -447,6 +452,8 @@ func (b *Backend) RunBuildLegacy(ctx context.Context, appID, command string, env
 	buildDir := legacy
 	if stages, _ := filepath.Glob(legacy + ".stage-*"); len(stages) == 1 {
 		buildDir = stages[0]
+	} else if inboxStages, _ := filepath.Glob(filepath.Join(b.Paths.inbox(appID), "release", "*")); len(inboxStages) == 1 {
+		buildDir = inboxStages[0]
 	} else if nonEmptyDir(b.Paths.source(appID)) {
 		buildDir = b.Paths.source(appID)
 	}
@@ -479,6 +486,11 @@ func (b *Backend) RunBuildLegacy(ctx context.Context, appID, command string, env
 		return "", -1, err
 	}
 	if err := b.chownTree(work, uid, gid); err != nil {
+		return "", -1, err
+	}
+	// The source tree may be 0500; the build user must be able to chdir into
+	// its sandbox root (systemd-run resolves WorkingDirectory after --uid).
+	if err := os.Chmod(work, 0o700); err != nil {
 		return "", -1, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)

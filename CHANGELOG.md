@@ -2,6 +2,13 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.29] - 2026-12-15
+
+### Changed
+- **Git clone stages go through the inbox.** The daemon clones into
+  `inbox/<appID>/release/<deploymentID>`; the helper builds that path and
+  imports it with `StartDeployment`, keeping `apps/<id>.stage-*` compatible.
+
 ## [0.16.28] - 2026-12-15
 
 ### Fixed
