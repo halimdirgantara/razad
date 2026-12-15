@@ -154,8 +154,14 @@ func NewPrivilegedService(socket string) Runner {
 }
 
 func (r *privilegedServiceRunner) Start(ctx context.Context, name, command string, env []string, workDir string) error {
+	return r.StartPort(ctx, name, command, env, workDir, 0)
+}
+
+// StartPort starts a database service and registers its loopback port in the
+// nft set that app UIDs are blocked from reaching.
+func (r *privilegedServiceRunner) StartPort(ctx context.Context, name, command string, env []string, workDir string, port int) error {
 	_, err := r.client.Call(ctx, appctl.Request{
-		Method: appctl.MethodStartService, AppID: name, Command: command, Env: envMap(env),
+		Method: appctl.MethodStartService, AppID: name, Command: command, Env: envMap(env), Port: port,
 	})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrStartFailed, err)

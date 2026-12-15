@@ -194,12 +194,16 @@ func (b *Backend) ensureNetworkIsolation(ctx context.Context, uid int) error {
 	if err != nil {
 		return fmt.Errorf("appctl: nft list: %w", err)
 	}
+	if err := b.ensureDBPortSet(ctx); err != nil {
+		return err
+	}
 	for _, rule := range []struct {
 		dport  string
 		marker string
 	}{
 		{"8080", fmt.Sprintf("skuid %d tcp dport 8080", uid)},
 		{"8000-8999", fmt.Sprintf("skuid %d tcp dport 8000-8999", uid)},
+		{"@db_ports", fmt.Sprintf("skuid %d tcp dport @db_ports", uid)},
 	} {
 		if strings.Contains(out, rule.marker) {
 			continue
@@ -208,6 +212,18 @@ func (b *Backend) ensureNetworkIsolation(ctx context.Context, uid int) error {
 			"meta", "skuid", strconv.Itoa(uid), "tcp", "dport", rule.dport, "drop"); err != nil {
 			return fmt.Errorf("appctl: nft rule: %w", err)
 		}
+	}
+	return nil
+}
+
+func (b *Backend) ensureDBPortSet(ctx context.Context) error {
+	if _, err := b.run(ctx, "", nil, nil, "nft", "list", "set", "inet", "razad", "db_ports"); err == nil {
+		return nil
+	}
+	_, err := b.run(ctx, "", nil, nil, "nft", "add", "set", "inet", "razad", "db_ports",
+		"{", "type", "inet_service", ";", "}")
+	if err != nil {
+		return fmt.Errorf("appctl: database port set: %w", err)
 	}
 	return nil
 }

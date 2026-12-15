@@ -57,6 +57,15 @@ detect_os() {
     fi
 }
 
+ensure_service_users() {
+    if ! getent group razad-db >/dev/null 2>&1; then
+        groupadd --system razad-db 2>/dev/null || true
+    fi
+    if ! id -u razad-db >/dev/null 2>&1; then
+        useradd --system --no-create-home --shell /usr/sbin/nologin --gid razad-db razad-db 2>/dev/null || true
+    fi
+}
+
 install_dependencies() {
     log "installing OS dependencies"
     if command -v apt-get >/dev/null 2>&1; then

@@ -2,6 +2,16 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.36] - 2026-12-15
+
+### Security
+- Database engines run as the dedicated `razad-db` system user (created by the
+  installer), not the daemon user, with group-shared data/config and the
+  existing sandbox/resource limits. Existing installs need the new user.
+- Database ports are registered in nftables set `inet razad db_ports`; app UIDs
+  get a `tcp dport @db_ports drop` rule. Existing apps need a restart/upload to
+  apply the new rule.
+
 ## [0.16.35] - 2026-12-15
 
 ### Fixed

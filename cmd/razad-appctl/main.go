@@ -45,6 +45,16 @@ func main() {
 			backend.RazadGID = gid
 		}
 	}
+	if account, err := user.Lookup("razad-db"); err == nil {
+		if uid, err := strconv.Atoi(account.Uid); err == nil {
+			backend.DBUID = uid
+		}
+	}
+	if group, err := user.LookupGroup("razad-db"); err == nil {
+		if gid, err := strconv.Atoi(group.Gid); err == nil {
+			backend.DBGID = gid
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(*socket), 0o755); err != nil {
 		slog.Error("create socket directory", "error", err)
 		os.Exit(1)

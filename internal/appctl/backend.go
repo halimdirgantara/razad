@@ -25,6 +25,8 @@ type Backend struct {
 	NginxDir  string
 	RazadGID  int
 	DaemonUID int
+	DBUID     int
+	DBGID     int
 	Chown     func(path string, uid, gid int) error
 	Now       func() time.Time
 	exec      ExecFunc
@@ -443,7 +445,7 @@ func (b *Backend) Dispatch(req Request) Response {
 	case MethodProxyRollback:
 		err = b.RollbackProxy(req.Stem)
 	case MethodStartService:
-		err = b.StartService(context.Background(), req.AppID, req.Command, req.Env)
+		err = b.StartService(context.Background(), req.AppID, req.Command, req.Env, req.Port)
 	case MethodStopService:
 		err = b.StopService(context.Background(), req.AppID)
 	case MethodStatusService:

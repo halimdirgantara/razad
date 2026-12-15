@@ -64,6 +64,7 @@ type Request struct {
 	Config       string            `json:"config,omitempty"`
 	Env          map[string]string `json:"env,omitempty"`
 	TimeoutMS    int               `json:"timeout_ms,omitempty"`
+	Port         int               `json:"port,omitempty"`
 }
 
 // Response is the helper's answer. Error is a stable code, not a Go error
@@ -143,8 +144,8 @@ func ValidateRequest(r Request) error {
 			return fmt.Errorf("appctl: unexpected payload for %s", r.Method)
 		}
 	case MethodStartService:
-		if r.Command == "" || r.DeploymentID != "" {
-			return fmt.Errorf("appctl: service command is required")
+		if r.Command == "" || r.DeploymentID != "" || r.Port < 1 || r.Port > 65535 {
+			return fmt.Errorf("appctl: service command and port are required")
 		}
 	case MethodStopService, MethodStatusService, MethodPIDService:
 		if r.DeploymentID != "" || r.Command != "" || len(r.Env) > 0 {

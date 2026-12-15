@@ -4,6 +4,12 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.36
+
+Installer membuat user sistem `razad-db`; mesin database berjalan sebagai user
+itu. Port database didaftarkan ke set nftables `db_ports` dan app UID diblokir.
+App lama perlu restart/upload sekali agar aturan nft baru terpasang.
+
 ## v0.16.35
 
 Redis wajib password dari `redis.conf` `0600`; `CONFIG`, `MODULE`, dan `DEBUG`

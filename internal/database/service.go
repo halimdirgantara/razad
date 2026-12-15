@@ -207,16 +207,16 @@ func (s *Service) engineCommand(inst *Instance, runtimeDir string) (string, erro
 
 func (s *Service) prepareRuntimeDirs(inst *Instance) error {
 	dir := s.instanceDataDir(inst.ID)
-	if err := os.MkdirAll(s.instanceDir(inst.ID), 0o700); err != nil {
+	if err := os.MkdirAll(s.instanceDir(inst.ID), 0o750); err != nil {
 		return fmt.Errorf("database: create instance dir: %w", err)
 	}
-	if err := os.Chmod(s.instanceDir(inst.ID), 0o700); err != nil {
+	if err := os.Chmod(s.instanceDir(inst.ID), 0o750); err != nil {
 		return fmt.Errorf("database: secure instance dir: %w", err)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o770); err != nil {
 		return fmt.Errorf("database: create data dir: %w", err)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o770); err != nil {
 		return fmt.Errorf("database: secure data dir: %w", err)
 	}
 	if inst.Engine == "sqlite" {
@@ -251,8 +251,8 @@ func (s *Service) HardenPermissions() error {
 			continue
 		}
 		dir := filepath.Join(root, entry.Name())
-		_ = os.Chmod(dir, 0o700)
-		_ = os.Chmod(filepath.Join(dir, "data"), 0o700)
+		_ = os.Chmod(dir, 0o750)
+		_ = os.Chmod(filepath.Join(dir, "data"), 0o770)
 		_ = os.Chmod(filepath.Join(dir, "database.db"), 0o600)
 	}
 	return nil
@@ -321,6 +321,17 @@ func (s *Service) persistCreated(userID string, inst *Instance) (*Instance, erro
 	return s.materializeSecrets(created)
 }
 
+type portStarter interface {
+	StartPort(ctx context.Context, name, command string, env []string, workDir string, port int) error
+}
+
+func (s *Service) startEngine(ctx context.Context, inst *Instance, command, runtimeDir string) error {
+	if starter, ok := s.runner.(portStarter); ok {
+		return starter.StartPort(ctx, inst.ID, command, nil, runtimeDir, inst.Port)
+	}
+	return s.runner.Start(ctx, inst.ID, command, nil, runtimeDir)
+}
+
 func (s *Service) deploy(ctx context.Context, inst *Instance) (*Instance, error) {
 	spec, ok := defaultSpec(inst.Engine)
 	if !ok {
@@ -352,7 +363,7 @@ func (s *Service) deploy(ctx context.Context, inst *Instance) (*Instance, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.runner.Start(ctx, inst.ID, command, nil, runtimeDir); err != nil {
+	if err := s.startEngine(ctx, inst, command, runtimeDir); err != nil {
 		_ = s.repo.updateStatus(inst.ID, inst.OwnerUserID, "failed")
 		return nil, fmt.Errorf("database: start %s: %w", inst.Engine, err)
 	}
@@ -618,7 +629,7 @@ func (s *Service) Restart(userID, id string) (*Instance, error) {
 		return nil, err
 	}
 	_ = s.runner.Stop(context.Background(), id)
-	if err := s.runner.Start(context.Background(), id, command, nil, s.instanceDir(inst.ID)); err != nil {
+	if err := s.startEngine(context.Background(), inst, command, s.instanceDir(inst.ID)); err != nil {
 		_ = s.repo.updateStatus(inst.ID, inst.OwnerUserID, "failed")
 		return nil, fmt.Errorf("database: restart %s: %w", inst.Engine, err)
 	}
