@@ -2,6 +2,15 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.30] - 2026-12-15
+
+### Fixed
+- Set `PORT=<app.Port>` for deploy/restart starts and show the app port in
+  panel app detail. Verified on VM: app moved from 3000 to its allocated 3003.
+- Restore build resource limits on the systemd-run path: `MemoryMax=2G`,
+  `TasksMax=512`, `CPUQuota=200%`, and `RuntimeMaxSec` from the build timeout.
+  Added a test that inspects the systemd-run arguments.
+
 ## [0.16.29] - 2026-12-15
 
 ### Changed

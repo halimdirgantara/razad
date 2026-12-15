@@ -14,6 +14,7 @@
 		git_url?: string;
 		runtime?: string;
 		start_cmd?: string;
+		port?: number;
 		status: string;
 		created_at?: string;
 		updated_at?: string;
@@ -573,6 +574,10 @@
 					<div>
 						<div class="label">Start command</div>
 						<div class="mono break">{app.start_cmd ?? 'No start command configured'}</div>
+					</div>
+					<div>
+						<div class="label">App port</div>
+						<div class="mono">{app.port ?? '-'} · <code>PORT</code> is set automatically</div>
 					</div>
 					<div>
 						<div class="label">Git repository</div>

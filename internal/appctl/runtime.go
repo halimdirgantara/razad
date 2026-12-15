@@ -523,7 +523,7 @@ func (b *Backend) runBuildShell(ctx context.Context, dir string, cred *syscall.C
 		return b.run(ctx, dir, cred, env, "/bin/sh", "-lc", command)
 	}
 	if _, err := os.Stat("/usr/bin/systemd-run"); err == nil {
-		return b.runBuildUnit(ctx, dir, cred, env, command)
+		return b.runBuildUnit(ctx, dir, cred, env, command, timeout)
 	}
 	cpu := int(timeout.Seconds()) + 1
 	if cpu < 1 || cpu > 300 {
@@ -537,12 +537,16 @@ func (b *Backend) runBuildShell(ctx context.Context, dir string, cred *syscall.C
 // runBuildUnit runs the build in a transient unit with KillMode=control-group.
 // The build may spawn setsid children; systemctl stop after the main process
 // exits kills the whole cgroup before artifacts are copied back.
-func (b *Backend) runBuildUnit(ctx context.Context, dir string, cred *syscall.Credential, env []string, command string) (string, error) {
+func (b *Backend) runBuildUnit(ctx context.Context, dir string, cred *syscall.Credential, env []string, command string, timeout time.Duration) (string, error) {
 	var random [6]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return "", err
 	}
 	unit := "razad-build-" + hex.EncodeToString(random[:])
+	runtimeSec := int(timeout.Seconds())
+	if runtimeSec < 1 {
+		runtimeSec = 1
+	}
 	args := []string{
 		"--unit=" + unit,
 		"--wait",
@@ -550,6 +554,10 @@ func (b *Backend) runBuildUnit(ctx context.Context, dir string, cred *syscall.Cr
 		"--collect",
 		"--property=KillMode=control-group",
 		"--property=TimeoutStopSec=10",
+		"--property=MemoryMax=2G",
+		"--property=TasksMax=512",
+		"--property=CPUQuota=200%",
+		fmt.Sprintf("--property=RuntimeMaxSec=%d", runtimeSec),
 		"--working-directory=" + dir,
 	}
 	if cred != nil {

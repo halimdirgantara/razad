@@ -205,3 +205,26 @@ func TestWriteEnvFileRejectsSymlink(t *testing.T) {
 		t.Fatalf("target changed to %q", got)
 	}
 }
+
+func TestRunBuildUnitSetsResourceLimits(t *testing.T) {
+	b := newTestBackend(t)
+	var got []string
+	b.SetExec(func(ctx context.Context, dir string, cred *syscall.Credential, env []string, name string, args ...string) (string, error) {
+		if strings.HasSuffix(name, "systemd-run") {
+			got = append([]string(nil), args...)
+		}
+		return "ok", nil
+	})
+	if _, err := b.runBuildUnit(context.Background(), "/tmp", &syscall.Credential{Uid: 1, Gid: 1}, []string{"PORT=3000"}, "echo ok", 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(got, " ")
+	for _, want := range []string{
+		"MemoryMax=2G", "TasksMax=512", "CPUQuota=200%", "RuntimeMaxSec=90",
+		"KillMode=control-group", "PORT=3000",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("systemd-run args missing %q: %v", want, got)
+		}
+	}
+}

@@ -417,10 +417,17 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 	} else {
 		logParts = append(logParts, "Stopped previous instance")
 	}
+	startEnv := mergeEnv(env, toolEnv)
+	if startEnv == nil {
+		startEnv = map[string]string{}
+	}
+	if app.Port > 0 {
+		startEnv["PORT"] = fmt.Sprintf("%d", app.Port)
+	}
 	startedByHelper := false
 	if stageDir != "" {
 		if starter, ok := s.proc.(releaseStarter); ok {
-			if err := starter.StartRelease(ctx, appID, deployment.ID, startCommand, flattenEnv(mergeEnv(env, toolEnv))); err != nil {
+			if err := starter.StartRelease(ctx, appID, deployment.ID, startCommand, flattenEnv(startEnv)); err != nil {
 				return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("start: %v", err))
 			}
 			startedByHelper = true
@@ -434,7 +441,7 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 
 	if !startedByHelper {
 		slog.Info("deploy: starting app", "app", appID, "cmd", startCommand)
-		if err := s.proc.Start(ctx, appID, startCommand, flattenEnv(mergeEnv(env, toolEnv)), workDir); err != nil {
+		if err := s.proc.Start(ctx, appID, startCommand, flattenEnv(startEnv), workDir); err != nil {
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("start: %v", err))
 		}
 	}
@@ -711,6 +718,12 @@ func (s *Service) Restart(ctx context.Context, userID, appID string) (*domain.Ap
 	}
 	if s.logStreams != nil {
 		s.logStreams.WatchApp(appID)
+	}
+	if app.Port > 0 {
+		if env == nil {
+			env = map[string]string{}
+		}
+		env["PORT"] = fmt.Sprintf("%d", app.Port)
 	}
 	if err := s.proc.Start(ctx, appID, startCmd, flattenEnv(env), appDir); err != nil {
 		s.repo.UpdateStatus(appID, "failed")

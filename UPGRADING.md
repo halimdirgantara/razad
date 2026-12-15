@@ -4,6 +4,12 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.30
+
+Start app menerima `PORT=<apps.port>` secara otomatis (deploy dan restart) dan
+panel menampilkan port tersebut. Unit build transient kembali dibatasi
+`MemoryMax=2G`, `TasksMax=512`, `CPUQuota=200%`, dan `RuntimeMaxSec`.
+
 ## v0.16.29
 
 Clone Git kini ditulis ke `inbox/<appID>/release/<deploymentID>`; helper
