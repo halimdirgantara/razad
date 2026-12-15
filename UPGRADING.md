@@ -4,6 +4,12 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.32
+
+Laravel otomatis bind ke `127.0.0.1` memakai `${PORT:-8000}`; `APP_URL`
+mengikuti port app. `npm run dev` tidak lagi dipilih otomatis. Direktori
+instance database `0700` dan file SQLite `0600` (termasuk yang sudah ada).
+
 ## v0.16.31
 
 Unit build transient kini memakai `ProtectSystem=strict`, `ProtectHome=true`,

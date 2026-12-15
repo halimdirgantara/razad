@@ -76,7 +76,7 @@ func Analyze(dir string) (Project, error) {
 	switch {
 	case p.HasArtisan:
 		p.Runtime = "php"
-		p.StartCommand = "php artisan serve --host=0.0.0.0 --port=8000"
+		p.StartCommand = "php artisan serve --host=127.0.0.1 --port=${PORT:-8000}"
 		p.BuildCommands = append(p.BuildCommands, "composer install --no-interaction --prefer-dist")
 	case p.HasComposer:
 		p.Runtime = "php"
@@ -92,9 +92,9 @@ func Analyze(dir string) (Project, error) {
 		}
 		if _, ok := p.Scripts["start"]; ok {
 			p.StartCommand = "npm start"
-		} else if _, ok := p.Scripts["dev"]; ok {
-			p.StartCommand = "npm run dev -- --host 0.0.0.0 --port=3000"
 		}
+		// Never auto-select a dev server for production. If there is no start
+		// script the operator must provide the production start command.
 	default:
 		// Fall back to the runtime detector for go/python/ruby.
 		res, err := New().Detect(dir, "")

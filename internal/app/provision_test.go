@@ -17,7 +17,7 @@ func TestBootstrapLaravelCreatesStableEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &Service{dataDir: root}
-	first, err := svc.bootstrapLaravel("a1", work)
+	first, err := svc.bootstrapLaravel("a1", 0, work)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestBootstrapLaravelCreatesStableEnv(t *testing.T) {
 	}
 	// A redeploy reuses the persisted key instead of rotating it.
 	os.Remove(filepath.Join(work, ".env"))
-	second, err := svc.bootstrapLaravel("a1", work)
+	second, err := svc.bootstrapLaravel("a1", 0, work)
 	if err != nil {
 		t.Fatal(err)
 	}

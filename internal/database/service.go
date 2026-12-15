@@ -196,16 +196,23 @@ func engineCommand(inst *Instance, runtimeDir string) (string, error) {
 }
 
 func (s *Service) prepareRuntimeDirs(inst *Instance) error {
-	if err := os.MkdirAll(s.instanceDataDir(inst.ID), 0o755); err != nil {
+	dir := s.instanceDataDir(inst.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("database: create data dir: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("database: secure data dir: %w", err)
 	}
 	if inst.Engine == "sqlite" {
 		path := s.sqlitePath(inst.ID)
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 		if err != nil {
 			return fmt.Errorf("database: create sqlite file: %w", err)
 		}
 		_ = f.Close()
+		if err := os.Chmod(path, 0o600); err != nil {
+			return fmt.Errorf("database: secure sqlite file: %w", err)
+		}
 	}
 	return nil
 }

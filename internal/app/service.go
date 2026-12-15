@@ -396,7 +396,7 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 		logParts = append(logParts, fmt.Sprintf("Build succeeded: %s", buildCommand))
 	}
 	if project.HasArtisan {
-		laravelEnv, err := s.bootstrapLaravel(appID, workDir)
+		laravelEnv, err := s.bootstrapLaravel(appID, app.Port, workDir)
 		if err != nil {
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("laravel env: %v", err))
 		}

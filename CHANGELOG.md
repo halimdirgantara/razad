@@ -2,6 +2,17 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.32] - 2026-12-15
+
+### Fixed
+- Auto-detected Laravel starts bind `127.0.0.1` and use `${PORT:-8000}`
+  instead of `0.0.0.0:8000`; legacy defaults are normalized on the next
+  deploy. `APP_URL` uses the app's allocated port.
+- Stop auto-selecting `npm run dev` for production; projects without a start
+  script require an explicit command.
+- Database instance directories are `0700` and SQLite files `0600`, including
+  existing instances after this upgrade.
+
 ## [0.16.31] - 2026-12-15
 
 ### Changed

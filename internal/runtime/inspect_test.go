@@ -30,7 +30,7 @@ func TestAnalyzeNodeProject(t *testing.T) {
 	if len(p.BuildCommands) != 2 || p.BuildCommands[0] != "npm install" || p.BuildCommands[1] != "npm run build" {
 		t.Fatalf("build plan: %+v", p.BuildCommands)
 	}
-	if p.StartCommand != "npm run dev -- --host 0.0.0.0 --port=3000" {
+	if p.StartCommand != "" {
 		t.Fatalf("start: %q", p.StartCommand)
 	}
 }
@@ -53,7 +53,7 @@ func TestAnalyzeLaravelProject(t *testing.T) {
 	if len(p.BuildCommands) != 1 || p.BuildCommands[0] != "composer install --no-interaction --prefer-dist" {
 		t.Fatalf("build plan: %+v", p.BuildCommands)
 	}
-	if p.StartCommand != "php artisan serve --host=0.0.0.0 --port=8000" {
+	if p.StartCommand != "php artisan serve --host=127.0.0.1 --port=${PORT:-8000}" {
 		t.Fatalf("start: %q", p.StartCommand)
 	}
 }
