@@ -124,10 +124,8 @@ func (b *Backend) safeLeaf(path string, fn func(string, int, int) error, uid, gi
 	if info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("appctl: refusing symlink %s", path)
 	}
-	if uid != 0 || gid != 0 {
-		if err := fn(path, uid, gid); err != nil {
-			return err
-		}
+	if err := fn(path, uid, gid); err != nil {
+		return err
 	}
 	return nil
 }
