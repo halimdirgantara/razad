@@ -4,6 +4,11 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.31
+
+Unit build transient kini memakai `ProtectSystem=strict`, `ProtectHome=true`,
+`PrivateTmp=true`, dan `ReadWritePaths` ke sandbox; filesystem sistem read-only.
+
 ## v0.16.30
 
 Start app menerima `PORT=<apps.port>` secara otomatis (deploy dan restart) dan

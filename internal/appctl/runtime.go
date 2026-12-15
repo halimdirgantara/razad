@@ -558,6 +558,10 @@ func (b *Backend) runBuildUnit(ctx context.Context, dir string, cred *syscall.Cr
 		"--property=TasksMax=512",
 		"--property=CPUQuota=200%",
 		fmt.Sprintf("--property=RuntimeMaxSec=%d", runtimeSec),
+		"--property=ProtectSystem=strict",
+		"--property=ProtectHome=true",
+		"--property=PrivateTmp=true",
+		"--property=ReadWritePaths=" + dir,
 		"--working-directory=" + dir,
 	}
 	if cred != nil {

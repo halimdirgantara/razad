@@ -2,6 +2,13 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.31] - 2026-12-15
+
+### Changed
+- Harden transient build units with `ProtectSystem=strict`, `ProtectHome=true`,
+  `PrivateTmp=true`, and `ReadWritePaths=<build sandbox follow>`. The build
+  keeps only its sandbox writable; system paths stay read-only.
+
 ## [0.16.30] - 2026-12-15
 
 ### Fixed

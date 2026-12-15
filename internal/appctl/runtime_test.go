@@ -221,7 +221,8 @@ func TestRunBuildUnitSetsResourceLimits(t *testing.T) {
 	joined := strings.Join(got, " ")
 	for _, want := range []string{
 		"MemoryMax=2G", "TasksMax=512", "CPUQuota=200%", "RuntimeMaxSec=90",
-		"KillMode=control-group", "PORT=3000",
+		"KillMode=control-group", "ProtectSystem=strict", "ProtectHome=true",
+		"PrivateTmp=true", "ReadWritePaths=/tmp", "PORT=3000",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("systemd-run args missing %q: %v", want, got)
