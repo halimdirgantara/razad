@@ -47,6 +47,7 @@ const (
 	MethodStopService     Method = "stop_service"
 	MethodStatusService   Method = "status_service"
 	MethodPIDService      Method = "pid_service"
+	MethodRemoveService   Method = "remove_service"
 	MethodPing            Method = "ping"
 )
 
@@ -65,6 +66,7 @@ type Request struct {
 	Env          map[string]string `json:"env,omitempty"`
 	TimeoutMS    int               `json:"timeout_ms,omitempty"`
 	Port         int               `json:"port,omitempty"`
+	Engine       string            `json:"engine,omitempty"`
 }
 
 // Response is the helper's answer. Error is a stable code, not a Go error
@@ -147,9 +149,21 @@ func ValidateRequest(r Request) error {
 		if r.Command == "" || r.DeploymentID != "" || r.Port < 1 || r.Port > 65535 {
 			return fmt.Errorf("appctl: service command and port are required")
 		}
+		switch r.Engine {
+		case "postgresql", "mysql", "redis", "mongodb":
+		default:
+			return fmt.Errorf("appctl: invalid service engine")
+		}
+	case MethodRemoveService:
+		if r.DeploymentID != "" || r.Command != "" || len(r.Env) > 0 {
+			return fmt.Errorf("appctl: unexpected payload for %s", r.Method)
+		}
 	case MethodStopService, MethodStatusService, MethodPIDService:
 		if r.DeploymentID != "" || r.Command != "" || len(r.Env) > 0 {
 			return fmt.Errorf("appctl: unexpected payload for %s", r.Method)
+		}
+		if r.Method == MethodStopService && r.Port != 0 && (r.Port < 1 || r.Port > 65535) {
+			return fmt.Errorf("appctl: invalid service port")
 		}
 	case MethodProxyApply:
 		if !stemPattern.MatchString(r.Stem) || r.Config == "" || len(r.Config) > 128*1024 {

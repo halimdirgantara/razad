@@ -18,12 +18,17 @@ func (b *Backend) serviceDir(id string) string {
 	return filepath.Join(b.Paths.rootDir(), "databases", id)
 }
 
-func (b *Backend) StartService(ctx context.Context, id, command string, env map[string]string, port int) error {
+func (b *Backend) StartService(ctx context.Context, id, command string, env map[string]string, port int, engine string) error {
 	if !appIDPattern.MatchString(id) {
 		return fmt.Errorf("appctl: invalid service id")
 	}
 	if strings.TrimSpace(command) == "" || port < 1 || port > 65535 {
 		return fmt.Errorf("appctl: service command and port are required")
+	}
+	switch engine {
+	case "postgresql", "mysql", "redis", "mongodb":
+	default:
+		return fmt.Errorf("appctl: invalid service engine")
 	}
 	dir := b.serviceDir(id)
 	info, err := os.Lstat(dir)
@@ -42,7 +47,18 @@ func (b *Backend) StartService(ctx context.Context, id, command string, env map[
 	if b.DBUID > 0 && b.DBGID > 0 {
 		dbUID, dbGID = b.DBUID, b.DBGID
 	}
-	if err := b.shareTreeWithGroup(dir, dbGID); err != nil {
+	if manager, ok := b.Users.(interface {
+		EnsureDB(string) (int, int, error)
+	}); ok {
+		if uid, gid, err := manager.EnsureDB(id); err == nil {
+			dbUID, dbGID = uid, gid
+		}
+	}
+	runDir := filepath.Join(dir, "run")
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		return fmt.Errorf("appctl: create run dir: %w", err)
+	}
+	if err := b.shareTreeWithGroup(dir, runDir, dbUID, dbGID); err != nil {
 		return err
 	}
 	args := []string{
@@ -77,11 +93,14 @@ func (b *Backend) StartService(ctx context.Context, id, command string, env map[
 	return nil
 }
 
-func (b *Backend) StopService(ctx context.Context, id string) error {
+func (b *Backend) StopService(ctx context.Context, id string, port int) error {
 	if !appIDPattern.MatchString(id) {
 		return fmt.Errorf("appctl: invalid service id")
 	}
 	_, err := b.run(ctx, "", nil, nil, "systemctl", "stop", b.serviceUnitName(id))
+	if port > 0 {
+		_, _ = b.run(ctx, "", nil, nil, "nft", "delete", "element", "inet", "razad", "db_ports", "{", strconv.Itoa(port), "}")
+	}
 	return err
 }
 
@@ -116,27 +135,79 @@ var _ = time.Second
 
 // shareTreeWithGroup gives the database user group read/write access without
 // taking ownership away from the daemon, so redeploys can still rewrite config.
-func (b *Backend) shareTreeWithGroup(root string, gid int) error {
+func (b *Backend) shareTreeWithGroup(root, runDir string, uid, gid int) error {
 	parent := filepath.Dir(root)
-	if err := os.Lchown(parent, -1, gid); err != nil {
+	if err := os.Lchown(parent, -1, 0); err != nil {
 		return err
 	}
-	if err := os.Chmod(parent, 0o750); err != nil {
+	if err := os.Chmod(parent, 0o711); err != nil {
 		return err
 	}
-	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+	if err := os.Lchown(root, -1, gid); err != nil {
+		return err
+	}
+	if err := os.Chmod(root, 0o750); err != nil {
+		return err
+	}
+	// Config files stay owned by the daemon but readable by the instance group.
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		if err := os.Lchown(path, -1, gid); err != nil {
+			return err
+		}
+		if err := os.Chmod(path, 0o640); err != nil {
+			return err
+		}
+	}
+	// Runtime data belongs to the instance user: PostgreSQL refuses group-writable
+	// data directories, and MySQL/MongoDB need to create their own files.
+	dataDir := filepath.Join(root, "data")
+	if err := os.Lchown(dataDir, uid, gid); err != nil {
+		return err
+	}
+	if err := filepath.WalkDir(dataDir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		if err := os.Lchown(path, -1, gid); err != nil {
+		if err := os.Lchown(path, uid, gid); err != nil {
 			return err
 		}
 		if entry.IsDir() {
-			return os.Chmod(path, 0o770)
+			return os.Chmod(path, 0o700)
 		}
-		return os.Chmod(path, 0o660)
-	})
+		return os.Chmod(path, 0o600)
+	}); err != nil {
+		return err
+	}
+	if err := os.Lchown(runDir, uid, gid); err != nil {
+		return err
+	}
+	return os.Chmod(runDir, 0o700)
+}
+
+func (b *Backend) RemoveService(ctx context.Context, id string, port int) error {
+	if !appIDPattern.MatchString(id) {
+		return fmt.Errorf("appctl: invalid service id")
+	}
+	_, _ = b.run(ctx, "", nil, nil, "systemctl", "stop", b.serviceUnitName(id))
+	if port > 0 {
+		_, _ = b.run(ctx, "", nil, nil, "nft", "delete", "element", "inet", "razad", "db_ports", "{", strconv.Itoa(port), "}")
+	}
+	if err := os.RemoveAll(b.serviceDir(id)); err != nil {
+		return fmt.Errorf("appctl: remove service dir: %w", err)
+	}
+	if manager, ok := b.Users.(interface{ RemoveDB(string) error }); ok {
+		_ = manager.RemoveDB(id)
+	}
+	return nil
 }

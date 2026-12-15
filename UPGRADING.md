@@ -4,6 +4,12 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.37
+
+Instance database memakai user `razad-db-<id>` sendiri; PostgreSQL/MySQL punya
+socket dan inisialisasi di folder instance. Hapus instance membersihkan unit,
+port nft, direktori, dan user.
+
 ## v0.16.36
 
 Installer membuat user sistem `razad-db`; mesin database berjalan sebagai user

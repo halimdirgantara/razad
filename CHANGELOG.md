@@ -2,6 +2,18 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.37] - 2026-12-15
+
+### Fixed
+- PostgreSQL data/config uses per-instance ownership and `0700` data, with
+  `initdb`, a writable socket directory, and SCRAM `pg_hba.conf`. MySQL gets
+  its own socket/pid paths and first-start initialization.
+- Each database instance gets its own `razad-db-<id>` system user/group;
+  service data is not shared across instances.
+- MongoDB first start creates an admin user before enabling `--auth`.
+- Deleting a database stops the unit, removes its nft port, deletes its
+  directory, and removes the instance user.
+
 ## [0.16.36] - 2026-12-15
 
 ### Security

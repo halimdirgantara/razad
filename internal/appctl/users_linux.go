@@ -42,6 +42,46 @@ func (m OSUserManager) Ensure(appID string) (int, int, error) {
 	return uid, gid, nil
 }
 
+func (m OSUserManager) EnsureDB(id string) (int, int, error) {
+	name := "razad-db-" + id[:12]
+	uid, err := lookupID("-u", name)
+	if err != nil {
+		useradd := m.Useradd
+		if useradd == "" {
+			useradd = "useradd"
+		}
+		cmd := exec.Command(useradd, "--system", "--home-dir", "/nonexistent",
+			"--shell", "/usr/sbin/nologin", "--user-group", name)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return 0, 0, fmt.Errorf("appctl: useradd: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		uid, err = lookupID("-u", name)
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	gid, err := lookupID("-g", name)
+	if err != nil {
+		return 0, 0, err
+	}
+	return uid, gid, nil
+}
+
+func (m OSUserManager) RemoveDB(id string) error {
+	userdel := m.Userdel
+	if userdel == "" {
+		userdel = "userdel"
+	}
+	name := "razad-db-" + id[:12]
+	if _, err := lookupID("-u", name); err != nil {
+		return nil
+	}
+	if out, err := exec.Command(userdel, name).CombinedOutput(); err != nil {
+		return fmt.Errorf("appctl: userdel: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 func (m OSUserManager) Remove(appID string) error {
 	userdel := m.Userdel
 	if userdel == "" {

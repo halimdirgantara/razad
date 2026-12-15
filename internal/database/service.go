@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/razad/razad/internal/crypto"
@@ -177,6 +179,23 @@ func plaintextConnString(inst *Instance, runtimeDir string) string {
 	}
 }
 
+func postgresBinaries() (string, string) {
+	initdb := "initdb"
+	postgres := "postgres"
+	if path, err := exec.LookPath("initdb"); err == nil {
+		initdb = path
+		postgres = filepath.Join(filepath.Dir(path), "postgres")
+		return initdb, postgres
+	}
+	matches, _ := filepath.Glob("/usr/lib/postgresql/*/bin/initdb")
+	if len(matches) > 0 {
+		sort.Strings(matches)
+		initdb = matches[len(matches)-1]
+		postgres = filepath.Join(filepath.Dir(initdb), "postgres")
+	}
+	return initdb, postgres
+}
+
 func (s *Service) engineCommand(inst *Instance, runtimeDir string) (string, error) {
 	dataDir := filepath.Join(runtimeDir, "data")
 	switch inst.Engine {
@@ -186,9 +205,21 @@ func (s *Service) engineCommand(inst *Instance, runtimeDir string) (string, erro
 		if err := os.WriteFile(hba, []byte(content), 0o600); err != nil {
 			return "", fmt.Errorf("database: write pg_hba: %w", err)
 		}
-		return fmt.Sprintf("postgres -D %s -p %d -h %s -c hba_file=%s -c password_encryption=scram-sha-256", dataDir, inst.Port, inst.Host, hba), nil
+		pwfile := filepath.Join(runtimeDir, "initdb.pw")
+		if err := os.WriteFile(pwfile, []byte(inst.Password+"\n"), 0o600); err != nil {
+			return "", fmt.Errorf("database: write initdb password: %w", err)
+		}
+		runDir := filepath.Join(runtimeDir, "run")
+		initdb, postgres := postgresBinaries()
+		return fmt.Sprintf("if [ ! -f %s/PG_VERSION ]; then %s -D %s -U %s --auth-local=scram-sha-256 --auth-host=scram-sha-256 --pwfile=%s; fi; exec %s -D %s -p %d -h %s -k %s -c hba_file=%s -c password_encryption=scram-sha-256", dataDir, initdb, dataDir, inst.Username, pwfile, postgres, dataDir, inst.Port, inst.Host, runDir, hba), nil
 	case "mysql":
-		return fmt.Sprintf("mysqld --datadir=%s --port=%d --bind-address=%s --default-authentication-plugin=caching_sha2_password", dataDir, inst.Port, inst.Host), nil
+		runDir := filepath.Join(runtimeDir, "run")
+		initSQL := filepath.Join(runtimeDir, "mysql-init.sql")
+		sql := fmt.Sprintf("ALTER USER 'root'@'localhost' IDENTIFIED BY '%s';\nDELETE FROM mysql.user WHERE User='';\nDROP DATABASE IF EXISTS test;\nFLUSH PRIVILEGES;\n", inst.Password)
+		if err := os.WriteFile(initSQL, []byte(sql), 0o600); err != nil {
+			return "", fmt.Errorf("database: write mysql init: %w", err)
+		}
+		return fmt.Sprintf("if [ ! -d %s/mysql ]; then mysqld --initialize-insecure --datadir=%s; fi; exec mysqld --datadir=%s --port=%d --bind-address=%s --socket=%s --pid-file=%s --init-file=%s", dataDir, dataDir, dataDir, inst.Port, inst.Host, filepath.Join(runDir, "mysqld.sock"), filepath.Join(runDir, "mysqld.pid"), initSQL), nil
 	case "redis":
 		conf := filepath.Join(runtimeDir, "redis.conf")
 		content := fmt.Sprintf("bind %s\nport %d\nprotected-mode yes\ndaemonize no\ndir %s\ndbfilename dump.rdb\nrequirepass %s\nrename-command CONFIG \"\"\nrename-command MODULE \"\"\nrename-command DEBUG \"\"\n", inst.Host, inst.Port, dataDir, inst.Password)
@@ -197,7 +228,13 @@ func (s *Service) engineCommand(inst *Instance, runtimeDir string) (string, erro
 		}
 		return "redis-server " + conf, nil
 	case "mongodb":
-		return fmt.Sprintf("mongod --dbpath=%s --port=%d --bind_ip=%s --auth", dataDir, inst.Port, inst.Host), nil
+		runDir := filepath.Join(runtimeDir, "run")
+		initJS := filepath.Join(runtimeDir, "mongo-init.js")
+		js := fmt.Sprintf("db.getSiblingDB('admin').createUser({user:'%s',pwd:'%s',roles:[{role:'root',db:'admin'}]});\n", inst.Username, inst.Password)
+		if err := os.WriteFile(initJS, []byte(js), 0o600); err != nil {
+			return "", fmt.Errorf("database: write mongo init: %w", err)
+		}
+		return fmt.Sprintf("if [ ! -f %s/.razad-admin ]; then mongod --dbpath=%s --port=%d --bind_ip=%s --fork --logpath=%s; SHELL=$(command -v mongosh || command -v mongo); $SHELL --quiet --host %s --port %d --file %s; mongod --dbpath=%s --shutdown; touch %s/.razad-admin; fi; exec mongod --dbpath=%s --port=%d --bind_ip=%s --auth", dataDir, dataDir, inst.Port, inst.Host, filepath.Join(runDir, "mongo-init.log"), inst.Host, inst.Port, initJS, dataDir, dataDir, dataDir, inst.Port, inst.Host), nil
 	case "sqlite":
 		return "", nil
 	default:
@@ -210,15 +247,11 @@ func (s *Service) prepareRuntimeDirs(inst *Instance) error {
 	if err := os.MkdirAll(s.instanceDir(inst.ID), 0o750); err != nil {
 		return fmt.Errorf("database: create instance dir: %w", err)
 	}
-	if err := os.Chmod(s.instanceDir(inst.ID), 0o750); err != nil {
-		return fmt.Errorf("database: secure instance dir: %w", err)
-	}
+	_ = os.Chmod(s.instanceDir(inst.ID), 0o750)
 	if err := os.MkdirAll(dir, 0o770); err != nil {
 		return fmt.Errorf("database: create data dir: %w", err)
 	}
-	if err := os.Chmod(dir, 0o770); err != nil {
-		return fmt.Errorf("database: secure data dir: %w", err)
-	}
+	_ = os.Chmod(dir, 0o770)
 	if inst.Engine == "sqlite" {
 		path := s.sqlitePath(inst.ID)
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -321,13 +354,17 @@ func (s *Service) persistCreated(userID string, inst *Instance) (*Instance, erro
 	return s.materializeSecrets(created)
 }
 
+type portStopper interface {
+	StopPort(ctx context.Context, name string, port int) error
+}
+
 type portStarter interface {
-	StartPort(ctx context.Context, name, command string, env []string, workDir string, port int) error
+	StartPort(ctx context.Context, name, command string, env []string, workDir string, port int, engine string) error
 }
 
 func (s *Service) startEngine(ctx context.Context, inst *Instance, command, runtimeDir string) error {
 	if starter, ok := s.runner.(portStarter); ok {
-		return starter.StartPort(ctx, inst.ID, command, nil, runtimeDir, inst.Port)
+		return starter.StartPort(ctx, inst.ID, command, nil, runtimeDir, inst.Port, inst.Engine)
 	}
 	return s.runner.Start(ctx, inst.ID, command, nil, runtimeDir)
 }
@@ -687,11 +724,21 @@ func (s *Service) Delete(userID, id string) error {
 		return err
 	}
 	if inst.Engine != "sqlite" && s.runner != nil {
-		_ = s.runner.Stop(context.Background(), id)
+		if stopper, ok := s.runner.(portStopper); ok {
+			_ = stopper.StopPort(context.Background(), id, inst.Port)
+		} else {
+			_ = s.runner.Stop(context.Background(), id)
+		}
 	}
 	if err := s.repo.deleteForUser(userID, id); err != nil {
 		return ErrNotFound
 	}
-	_ = os.RemoveAll(s.instanceDir(id))
+	if remover, ok := s.runner.(interface {
+		RemoveService(context.Context, string, int) error
+	}); ok {
+		_ = remover.RemoveService(context.Background(), id, inst.Port)
+	} else {
+		_ = os.RemoveAll(s.instanceDir(id))
+	}
 	return nil
 }

@@ -154,14 +154,14 @@ func NewPrivilegedService(socket string) Runner {
 }
 
 func (r *privilegedServiceRunner) Start(ctx context.Context, name, command string, env []string, workDir string) error {
-	return r.StartPort(ctx, name, command, env, workDir, 0)
+	return r.StartPort(ctx, name, command, env, workDir, 0, "")
 }
 
 // StartPort starts a database service and registers its loopback port in the
 // nft set that app UIDs are blocked from reaching.
-func (r *privilegedServiceRunner) StartPort(ctx context.Context, name, command string, env []string, workDir string, port int) error {
+func (r *privilegedServiceRunner) StartPort(ctx context.Context, name, command string, env []string, workDir string, port int, engine string) error {
 	_, err := r.client.Call(ctx, appctl.Request{
-		Method: appctl.MethodStartService, AppID: name, Command: command, Env: envMap(env), Port: port,
+		Method: appctl.MethodStartService, AppID: name, Command: command, Env: envMap(env), Port: port, Engine: engine,
 	})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrStartFailed, err)
@@ -170,7 +170,12 @@ func (r *privilegedServiceRunner) StartPort(ctx context.Context, name, command s
 }
 
 func (r *privilegedServiceRunner) Stop(ctx context.Context, name string) error {
-	_, err := r.client.Call(ctx, appctl.Request{Method: appctl.MethodStopService, AppID: name})
+	return r.StopPort(ctx, name, 0)
+}
+
+// StopPort stops a database service and removes its nft port element.
+func (r *privilegedServiceRunner) StopPort(ctx context.Context, name string, port int) error {
+	_, err := r.client.Call(ctx, appctl.Request{Method: appctl.MethodStopService, AppID: name, Port: port})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrStopFailed, err)
 	}
@@ -204,4 +209,10 @@ func (r *privilegedServiceRunner) PID(ctx context.Context, name string) (int, er
 		return 0, ErrNotRunning
 	}
 	return resp.PID, nil
+}
+
+// RemoveService deletes a database service directory and its instance user.
+func (r *privilegedServiceRunner) RemoveService(ctx context.Context, name string, port int) error {
+	_, err := r.client.Call(ctx, appctl.Request{Method: appctl.MethodRemoveService, AppID: name, Port: port})
+	return err
 }

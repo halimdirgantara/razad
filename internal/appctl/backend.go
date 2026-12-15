@@ -445,9 +445,9 @@ func (b *Backend) Dispatch(req Request) Response {
 	case MethodProxyRollback:
 		err = b.RollbackProxy(req.Stem)
 	case MethodStartService:
-		err = b.StartService(context.Background(), req.AppID, req.Command, req.Env, req.Port)
+		err = b.StartService(context.Background(), req.AppID, req.Command, req.Env, req.Port, req.Engine)
 	case MethodStopService:
-		err = b.StopService(context.Background(), req.AppID)
+		err = b.StopService(context.Background(), req.AppID, req.Port)
 	case MethodStatusService:
 		state, e := b.StatusService(context.Background(), req.AppID)
 		if e != nil {
@@ -455,6 +455,8 @@ func (b *Backend) Dispatch(req Request) Response {
 		} else {
 			return Response{State: state}
 		}
+	case MethodRemoveService:
+		err = b.RemoveService(context.Background(), req.AppID, req.Port)
 	case MethodPIDService:
 		pid, e := b.PIDService(context.Background(), req.AppID)
 		if e != nil {
