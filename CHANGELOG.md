@@ -2,6 +2,21 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.25] - 2026-12-15
+
+### Added
+- **Installer enables the privileged runner.** `install.sh` writes a
+  `razad.service.d/10-appctl.conf` drop-in with `RAZAD_APPCTL_SOCKET`, so a fresh
+  install no longer silently falls back to apps running under the daemon UID.
+- **Effective runner is reported.** `/api/v1/system/info` and `/system/services`
+  show `privileged` or `local` even when the runner was selected implicitly.
+
+### Fixed
+- **First upload starts and runs.** `apps/` and `apps/<id>` are daemon-owned
+  `0711` (write for uploads, traverse for app users); `releases/` is root-owned
+  `0711` with app-owned release contents, so systemd can chdir into `current`
+  while uploads remain writable by the daemon.
+
 ## [0.16.24] - 2026-12-15
 
 ### Fixed
