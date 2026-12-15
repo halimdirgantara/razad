@@ -442,6 +442,24 @@ func (b *Backend) Dispatch(req Request) Response {
 		err = b.ApplyProxy(req.Stem, req.Config)
 	case MethodProxyRollback:
 		err = b.RollbackProxy(req.Stem)
+	case MethodStartService:
+		err = b.StartService(context.Background(), req.AppID, req.Command, req.Env)
+	case MethodStopService:
+		err = b.StopService(context.Background(), req.AppID)
+	case MethodStatusService:
+		state, e := b.StatusService(context.Background(), req.AppID)
+		if e != nil {
+			err = e
+		} else {
+			return Response{State: state}
+		}
+	case MethodPIDService:
+		pid, e := b.PIDService(context.Background(), req.AppID)
+		if e != nil {
+			err = e
+		} else {
+			return Response{PID: pid}
+		}
 	case MethodMigrate, MethodPing:
 		err = fmt.Errorf("not implemented in this slice")
 	}

@@ -43,6 +43,10 @@ const (
 	MethodMigrate         Method = "migrate"
 	MethodProxyApply      Method = "proxy_apply"
 	MethodProxyRollback   Method = "proxy_rollback"
+	MethodStartService    Method = "start_service"
+	MethodStopService     Method = "stop_service"
+	MethodStatusService   Method = "status_service"
+	MethodPIDService      Method = "pid_service"
 	MethodPing            Method = "ping"
 )
 
@@ -135,6 +139,14 @@ func ValidateRequest(r Request) error {
 			return fmt.Errorf("appctl: deployment id and command are required")
 		}
 	case MethodStop, MethodRestart, MethodStatus, MethodPID:
+		if r.DeploymentID != "" || r.Command != "" || len(r.Env) > 0 {
+			return fmt.Errorf("appctl: unexpected payload for %s", r.Method)
+		}
+	case MethodStartService:
+		if r.Command == "" || r.DeploymentID != "" {
+			return fmt.Errorf("appctl: service command is required")
+		}
+	case MethodStopService, MethodStatusService, MethodPIDService:
 		if r.DeploymentID != "" || r.Command != "" || len(r.Env) > 0 {
 			return fmt.Errorf("appctl: unexpected payload for %s", r.Method)
 		}

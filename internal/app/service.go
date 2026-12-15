@@ -396,7 +396,7 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 		logParts = append(logParts, fmt.Sprintf("Build succeeded: %s", buildCommand))
 	}
 	if project.HasArtisan {
-		laravelEnv, err := s.bootstrapLaravel(appID, app.Port, workDir)
+		laravelEnv, err := s.bootstrapLaravel(appID, app.Port, s.repo.PrimaryDomainURL(appID), workDir)
 		if err != nil {
 			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("laravel env: %v", err))
 		}
@@ -705,7 +705,7 @@ func (s *Service) Restart(ctx context.Context, userID, appID string) (*domain.Ap
 	}
 	s.recordAudit(ctx, userID, "app.restart", "app", appID, map[string]any{"status": "restarting"})
 
-	startCmd := app.StartCmd
+	startCmd := normalizeStartCommand(app.StartCmd)
 	if startCmd == "" {
 		startCmd = "echo 'no start command'"
 	}

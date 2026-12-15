@@ -249,7 +249,11 @@ func main() {
 
 	// --- Database ---
 	dbRepo := database.NewRepository(db)
-	dbSvc := database.NewService(dbRepo, procRunner, cfg.DataDir)
+	dbRunner := procRunner
+	if procRunnerCfg.Socket != "" {
+		dbRunner = process.NewPrivilegedService(procRunnerCfg.Socket)
+	}
+	dbSvc := database.NewService(dbRepo, dbRunner, cfg.DataDir)
 	_ = dbSvc.HardenPermissions()
 	dbSvc.SetEncrypter(enc)
 	dbSvc.SetAuditor(auditSvc)

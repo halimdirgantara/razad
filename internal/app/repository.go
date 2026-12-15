@@ -639,3 +639,24 @@ func nullable(s string) any {
 	}
 	return s
 }
+
+// PrimaryDomainURL returns the verified public base URL for an app, preferring
+// the bound domain and falling back to the legacy apps.domain_id link.
+func (r *Repository) PrimaryDomainURL(appID string) string {
+	var name string
+	var tls int
+	err := r.db.QueryRow(`
+		SELECT d.name, d.tls_enabled FROM domains d
+		LEFT JOIN domain_bindings b ON b.domain_id = d.id
+		WHERE b.app_id = ? OR d.id = (SELECT domain_id FROM apps WHERE id = ?)
+		ORDER BY CASE d.status WHEN 'verified' THEN 0 ELSE 1 END, d.created_at
+		LIMIT 1`, appID, appID).Scan(&name, &tls)
+	if err != nil || strings.TrimSpace(name) == "" {
+		return ""
+	}
+	scheme := "http"
+	if tls != 0 {
+		scheme = "https"
+	}
+	return scheme + "://" + strings.TrimSpace(name)
+}

@@ -4,6 +4,12 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.34
+
+Database engine memakai unit helper `razad-db-*` sebagai user `razad`.
+Laravel `APP_URL` memakai domain terverifikasi bila ada; restart ikut
+menormalkan start command bawaan lama.
+
 ## v0.16.33
 
 Instance database lama dirapikan saat daemon start: direktori `0700`, file

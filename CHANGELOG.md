@@ -2,6 +2,17 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.34] - 2026-12-15
+
+### Fixed
+- Database engines now run through the privileged helper in their own
+  `razad-db-*` transient units as the `razad` user, instead of asking the app
+  helper for an app release. VM: Redis started, accepted a write, and the key
+  survived a daemon restart.
+- Laravel `APP_URL` prefers the app's verified bound domain (with HTTPS when
+  TLS is enabled) and falls back to `http://127.0.0.1:<port>`.
+- Restart normalizes legacy auto-detected start commands, not only deploy.
+
 ## [0.16.33] - 2026-12-15
 
 ### Fixed

@@ -124,17 +124,7 @@ func (s *Service) prepareProject(ctx context.Context, appID, workDir string, app
 	if start == "" {
 		start = detected.StartCommand
 	}
-	if start == "php artisan serve" {
-		start = "php artisan serve --host=127.0.0.1 --port=${PORT:-8000}"
-	}
-	// Normalize auto-detected legacy defaults so existing apps stop binding
-	// 0.0.0.0 or a fixed port after the next deploy.
-	if start == "php artisan serve --host=0.0.0.0 --port=8000" {
-		start = "php artisan serve --host=127.0.0.1 --port=${PORT:-8000}"
-	}
-	if start == "npm run dev -- --host 0.0.0.0 --port=3000" {
-		start = ""
-	}
+	start = normalizeStartCommand(start)
 	build = strings.Join(project.BuildCommands, " && ")
 	extra = map[string]string{}
 
@@ -205,7 +195,7 @@ func nodeMajor(path string) int {
 
 // bootstrapLaravel creates a stable .env in the data directory, copies it into
 // the deploy workdir, ensures APP_KEY, and points SQLite outside the workdir.
-func (s *Service) bootstrapLaravel(appID string, appPort int, workDir string) (map[string]string, error) {
+func (s *Service) bootstrapLaravel(appID string, appPort int, baseURL string, workDir string) (map[string]string, error) {
 	envDir := filepath.Join(s.dataDir, "appenv")
 	if err := os.MkdirAll(envDir, 0o700); err != nil {
 		return nil, err
@@ -243,7 +233,7 @@ func (s *Service) bootstrapLaravel(appID string, appPort int, workDir string) (m
 		"APP_ENV":          "production",
 		"APP_DEBUG":        "false",
 		"APP_KEY":          key,
-		"APP_URL":          appURL(appPort),
+		"APP_URL":          appURL(appPort, baseURL),
 		"LOG_CHANNEL":      "stderr",
 		"DB_CONNECTION":    "sqlite",
 		"DB_DATABASE":      dbPath,
@@ -323,9 +313,22 @@ func (s *Service) migrateLaravel(ctx context.Context, workDir, php string, env m
 	return s.redactOutput(string(out)), err
 }
 
-func appURL(port int) string {
+func appURL(port int, baseURL string) string {
+	if strings.TrimSpace(baseURL) != "" {
+		return strings.TrimRight(baseURL, "/")
+	}
 	if port <= 0 {
 		port = 8000
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d", port)
+}
+
+func normalizeStartCommand(start string) string {
+	switch start {
+	case "php artisan serve", "php artisan serve --host=0.0.0.0 --port=8000":
+		return "php artisan serve --host=127.0.0.1 --port=${PORT:-8000}"
+	case "npm run dev -- --host 0.0.0.0 --port=3000":
+		return ""
+	}
+	return start
 }

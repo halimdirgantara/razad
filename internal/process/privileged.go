@@ -140,3 +140,62 @@ func (r *privilegedRunner) RunIsolated(ctx context.Context, appID, command strin
 	}
 	return resp.Output, nil
 }
+
+// privilegedServiceRunner manages Razad-owned database engines through the
+// helper. It shares the socket with app management but uses separate units
+// and runs as the razad user, not as an app sandbox user.
+type privilegedServiceRunner struct {
+	client *appctl.Client
+}
+
+// NewPrivilegedService returns a runner for database services via the helper.
+func NewPrivilegedService(socket string) Runner {
+	return &privilegedServiceRunner{client: appctl.NewClient(socket)}
+}
+
+func (r *privilegedServiceRunner) Start(ctx context.Context, name, command string, env []string, workDir string) error {
+	_, err := r.client.Call(ctx, appctl.Request{
+		Method: appctl.MethodStartService, AppID: name, Command: command, Env: envMap(env),
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrStartFailed, err)
+	}
+	return nil
+}
+
+func (r *privilegedServiceRunner) Stop(ctx context.Context, name string) error {
+	_, err := r.client.Call(ctx, appctl.Request{Method: appctl.MethodStopService, AppID: name})
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrStopFailed, err)
+	}
+	return nil
+}
+
+func (r *privilegedServiceRunner) Restart(ctx context.Context, name string) error {
+	return fmt.Errorf("%w: restart requires a command", ErrStartFailed)
+}
+
+func (r *privilegedServiceRunner) Status(ctx context.Context, name string) (ProcessState, error) {
+	resp, err := r.client.Call(ctx, appctl.Request{Method: appctl.MethodStatusService, AppID: name})
+	if err != nil {
+		return StateUnknown, err
+	}
+	switch resp.State {
+	case "active", "activating":
+		return StateRunning, nil
+	case "inactive", "deactivating":
+		return StateStopped, nil
+	case "failed":
+		return StateFailed, nil
+	default:
+		return StateUnknown, nil
+	}
+}
+
+func (r *privilegedServiceRunner) PID(ctx context.Context, name string) (int, error) {
+	resp, err := r.client.Call(ctx, appctl.Request{Method: appctl.MethodPIDService, AppID: name})
+	if err != nil {
+		return 0, ErrNotRunning
+	}
+	return resp.PID, nil
+}
