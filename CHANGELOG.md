@@ -2,6 +2,18 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.23] - 2026-12-15
+
+### Fixed
+- **Restart stops the old unit and starts from `current`** instead of calling
+  `systemctl restart` on a failed unit (which returned `exit status 5` and
+  skipped the import/current path).
+- **The data root stays owned by `razad`** while remaining traversable by app
+  UIDs (`0711`). `ensureParent` no longer chowns `/var/lib/razad` to root, which
+  made SQLite read-only after helper startup.
+- **H1 enforcement on existing installs:** root-owned `appenv` and logs survive
+  the helper's ownership pass.
+
 ## [0.16.22] - 2026-12-15
 
 ### Fixed
