@@ -2,6 +2,18 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.35] - 2026-12-15
+
+### Fixed
+- Redis database instances start from a `0600` config with `requirepass`;
+  `CONFIG`, `MODULE`, and `DEBUG` are renamed away. MongoDB starts with
+  `--auth`; PostgreSQL gets a SCRAM `pg_hba.conf`; MySQL uses
+  `caching_sha2_password`.
+- Database service units add `NoNewPrivileges`, `ProtectSystem=strict`,
+  `ProtectHome`, `PrivateTmp`, `ReadWritePaths`, `MemoryMax=1G`, and
+  `TasksMax=256`.
+- `PrimaryDomainURL` now requires `domains.status = 'verified'`.
+
 ## [0.16.34] - 2026-12-15
 
 ### Fixed

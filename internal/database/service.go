@@ -177,17 +177,27 @@ func plaintextConnString(inst *Instance, runtimeDir string) string {
 	}
 }
 
-func engineCommand(inst *Instance, runtimeDir string) (string, error) {
+func (s *Service) engineCommand(inst *Instance, runtimeDir string) (string, error) {
 	dataDir := filepath.Join(runtimeDir, "data")
 	switch inst.Engine {
 	case "postgresql":
-		return fmt.Sprintf("postgres -D %s -p %d -h %s", dataDir, inst.Port, inst.Host), nil
+		hba := filepath.Join(runtimeDir, "pg_hba.conf")
+		content := "local all all scram-sha-256\nhost all all 127.0.0.1/32 scram-sha-256\nhost all all ::1/128 scram-sha-256\n"
+		if err := os.WriteFile(hba, []byte(content), 0o600); err != nil {
+			return "", fmt.Errorf("database: write pg_hba: %w", err)
+		}
+		return fmt.Sprintf("postgres -D %s -p %d -h %s -c hba_file=%s -c password_encryption=scram-sha-256", dataDir, inst.Port, inst.Host, hba), nil
 	case "mysql":
-		return fmt.Sprintf("mysqld --datadir=%s --port=%d --bind-address=%s", dataDir, inst.Port, inst.Host), nil
+		return fmt.Sprintf("mysqld --datadir=%s --port=%d --bind-address=%s --default-authentication-plugin=caching_sha2_password", dataDir, inst.Port, inst.Host), nil
 	case "redis":
-		return fmt.Sprintf("redis-server --port %d --bind %s --dir %s --dbfilename dump.rdb", inst.Port, inst.Host, dataDir), nil
+		conf := filepath.Join(runtimeDir, "redis.conf")
+		content := fmt.Sprintf("bind %s\nport %d\nprotected-mode yes\ndaemonize no\ndir %s\ndbfilename dump.rdb\nrequirepass %s\nrename-command CONFIG \"\"\nrename-command MODULE \"\"\nrename-command DEBUG \"\"\n", inst.Host, inst.Port, dataDir, inst.Password)
+		if err := os.WriteFile(conf, []byte(content), 0o600); err != nil {
+			return "", fmt.Errorf("database: write redis config: %w", err)
+		}
+		return "redis-server " + conf, nil
 	case "mongodb":
-		return fmt.Sprintf("mongod --dbpath=%s --port=%d --bind_ip=%s", dataDir, inst.Port, inst.Host), nil
+		return fmt.Sprintf("mongod --dbpath=%s --port=%d --bind_ip=%s --auth", dataDir, inst.Port, inst.Host), nil
 	case "sqlite":
 		return "", nil
 	default:
@@ -338,7 +348,7 @@ func (s *Service) deploy(ctx context.Context, inst *Instance) (*Instance, error)
 		return nil, fmt.Errorf("database: create data dir: %w", err)
 	}
 
-	command, err := engineCommand(inst, runtimeDir)
+	command, err := s.engineCommand(inst, runtimeDir)
 	if err != nil {
 		return nil, err
 	}
@@ -603,7 +613,7 @@ func (s *Service) Restart(userID, id string) (*Instance, error) {
 	if s.runner == nil {
 		return nil, fmt.Errorf("database: no process runner configured")
 	}
-	command, err := engineCommand(inst, s.instanceDir(inst.ID))
+	command, err := s.engineCommand(inst, s.instanceDir(inst.ID))
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,12 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.35
+
+Redis wajib password dari `redis.conf` `0600`; `CONFIG`, `MODULE`, dan `DEBUG`
+dinonaktifkan. MongoDB `--auth`; PostgreSQL SCRAM; unit database disandbox dan
+dibatasi. Domain untuk `APP_URL` harus berstatus `verified`.
+
 ## v0.16.34
 
 Database engine memakai unit helper `razad-db-*` sebagai user `razad`.
