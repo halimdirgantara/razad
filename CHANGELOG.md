@@ -2,6 +2,17 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.17.0] - 2026-12-15
+
+### Added
+- App Center in the panel: a fixed catalog of runtimes, database engines, PHP
+  extensions, and binaries. Operators can install an entry; members can browse
+  the catalog but cannot install.
+- Root-helper `install_package` method. The daemon sends only a catalog ID;
+  package names and shell steps stay in the helper's catalog. Installs are
+  serialized, output is bounded, and default package services are disabled.
+- Install attempts are audited as `appcenter.install`.
+
 ## [0.16.37] - 2026-12-15
 
 ### Fixed

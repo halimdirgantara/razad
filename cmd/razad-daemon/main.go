@@ -24,6 +24,7 @@ import (
 	"github.com/razad/razad/internal/ai"
 	"github.com/razad/razad/internal/api"
 	"github.com/razad/razad/internal/app"
+	"github.com/razad/razad/internal/appcenter"
 	"github.com/razad/razad/internal/appctl"
 	"github.com/razad/razad/internal/audit"
 	"github.com/razad/razad/internal/auth"
@@ -258,6 +259,15 @@ func main() {
 	dbSvc.SetEncrypter(enc)
 	dbSvc.SetAuditor(auditSvc)
 	dbHandler := database.NewHandler(dbSvc)
+
+	// --- App Center ---
+	var appcenterInstaller appcenter.Installer
+	if socket := os.Getenv("RAZAD_APPCTL_SOCKET"); socket != "" {
+		appcenterInstaller = appctl.NewClient(socket)
+	}
+	appcenterSvc := appcenter.NewService(appcenterInstaller)
+	appcenterSvc.SetAuditor(auditSvc)
+	appcenterHandler := appcenter.NewHandler(appcenterSvc)
 
 	// --- Proxy ---
 	proxyBase := filepath.Join(cfg.DataDir, "nginx")
@@ -652,6 +662,9 @@ func main() {
 	protected.HandleFunc("/api/v1/system/dependencies", depsHandler.List)
 	protected.HandleFunc("/api/v1/system/dependencies/status", depsHandler.Status)
 	protected.HandleFunc("/api/v1/system/dependencies/install", depsHandler.Install)
+	protected.HandleFunc("/api/v1/appcenter/catalog", appcenterHandler.Catalog)
+	protected.HandleFunc("/api/v1/appcenter/status", appcenterHandler.Status)
+	protected.HandleFunc("/api/v1/appcenter/install", appcenterHandler.Install)
 
 	// --- Deployment Routes ---
 	protected.HandleFunc("/api/v1/deployments", deploymentHandler.List)

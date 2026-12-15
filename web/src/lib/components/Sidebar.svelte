@@ -30,6 +30,7 @@
 		{ href: '/', label: 'Dashboard', icon: '◉' },
 		{ href: '/projects', label: 'Projects', icon: '▤' },
 		{ href: '/apps', label: 'Applications', icon: '⊞' },
+		{ href: '/app-center', label: 'App Center', icon: '⊛' },
 		{ href: '/deployments', label: 'Deployments', icon: '↻' },
 		{ href: '/domains', label: 'Domains', icon: '◈' },
 		{ href: '/databases', label: 'Databases', icon: '⛁' },
@@ -52,7 +53,7 @@
 		{ name: 'Overview', hrefs: ['/'] },
 		{
 			name: 'Infrastructure',
-			hrefs: ['/projects', '/apps', '/deployments', '/domains', '/databases', '/backups', '/services']
+			hrefs: ['/projects', '/apps', '/app-center', '/deployments', '/domains', '/databases', '/backups', '/services']
 		},
 		{ name: 'Observability', hrefs: ['/logs', '/events', '/audit'] },
 		{ name: 'Automation', hrefs: ['/jobs', '/notifications', '/ai', '/policies'] },

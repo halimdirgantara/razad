@@ -4,6 +4,13 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.17.0
+
+Menu App Center memakai katalog tetap dan helper root `install_package`.
+Hanya operator yang boleh memasang; anggota lain hanya melihat katalog.
+Paket dipasang lewat apt dengan nama tetap, layanan bawaan dinonaktifkan,
+dan percobaan instalasi dicatat di audit.
+
 ## v0.16.37
 
 Instance database memakai user `razad-db-<id>` sendiri; PostgreSQL/MySQL punya

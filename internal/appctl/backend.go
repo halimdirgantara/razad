@@ -455,6 +455,12 @@ func (b *Backend) Dispatch(req Request) Response {
 		} else {
 			return Response{State: state}
 		}
+	case MethodInstallPackage:
+		var output string
+		output, err = b.InstallPackage(context.Background(), req.PackageID)
+		if err == nil {
+			return Response{Output: output}
+		}
 	case MethodRemoveService:
 		err = b.RemoveService(context.Background(), req.AppID, req.Port)
 	case MethodPIDService:

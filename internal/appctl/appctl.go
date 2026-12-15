@@ -48,6 +48,7 @@ const (
 	MethodStatusService   Method = "status_service"
 	MethodPIDService      Method = "pid_service"
 	MethodRemoveService   Method = "remove_service"
+	MethodInstallPackage  Method = "install_package"
 	MethodPing            Method = "ping"
 )
 
@@ -67,6 +68,7 @@ type Request struct {
 	TimeoutMS    int               `json:"timeout_ms,omitempty"`
 	Port         int               `json:"port,omitempty"`
 	Engine       string            `json:"engine,omitempty"`
+	PackageID    string            `json:"package_id,omitempty"`
 }
 
 // Response is the helper's answer. Error is a stable code, not a Go error
@@ -154,6 +156,10 @@ func ValidateRequest(r Request) error {
 		default:
 			return fmt.Errorf("appctl: invalid service engine")
 		}
+	case MethodInstallPackage:
+		if r.PackageID == "" || len(r.PackageID) > 64 || r.AppID != "" || r.DeploymentID != "" || r.Command != "" || len(r.Env) > 0 {
+			return fmt.Errorf("appctl: invalid package request")
+		}
 	case MethodRemoveService:
 		if r.DeploymentID != "" || r.Command != "" || len(r.Env) > 0 {
 			return fmt.Errorf("appctl: unexpected payload for %s", r.Method)
@@ -177,7 +183,7 @@ func ValidateRequest(r Request) error {
 	default:
 		return fmt.Errorf("appctl: unknown method %q", r.Method)
 	}
-	if r.Method != MethodProxyApply && r.Method != MethodProxyRollback && !appIDPattern.MatchString(r.AppID) {
+	if r.Method != MethodProxyApply && r.Method != MethodProxyRollback && r.Method != MethodInstallPackage && !appIDPattern.MatchString(r.AppID) {
 		return fmt.Errorf("appctl: invalid app id")
 	}
 	for key, value := range r.Env {
@@ -260,6 +266,15 @@ func (c *Client) SetDialer(dial func(context.Context, string) (net.Conn, error))
 func (c *Client) ApplyProxy(ctx context.Context, stem, config string) error {
 	_, err := c.Call(ctx, Request{Method: MethodProxyApply, Stem: stem, Config: config})
 	return err
+}
+
+// InstallPackage asks the root helper to install one catalog package.
+func (c *Client) InstallPackage(ctx context.Context, packageID string) (string, error) {
+	resp, err := c.Call(ctx, Request{Method: MethodInstallPackage, PackageID: packageID})
+	if err != nil {
+		return "", err
+	}
+	return resp.Output, nil
 }
 
 // Prepare asks the helper to create/repair the app-owned directory tree.
@@ -396,6 +411,8 @@ func requestTimeout(req Request) time.Duration {
 	switch req.Method {
 	case MethodRunBuild, MethodRunBuildLegacy, MethodMigrate:
 		return 15 * time.Minute
+	case MethodInstallPackage:
+		return 20 * time.Minute
 	case MethodProxyApply, MethodProxyRollback:
 		return 2 * time.Minute
 	default:
