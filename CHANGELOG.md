@@ -2,6 +2,14 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.22] - 2026-12-15
+
+### Fixed
+- **Root-owned directories are actually chowned to root.** `safeLeaf` skipped
+  `Chown` whenever uid and gid were both zero, so an `appenv` directory left
+  app-owned by an older helper stayed app-owned. H1 now takes effect on
+  existing installs.
+
 ## [0.16.21] - 2026-12-15
 
 ### Fixed
