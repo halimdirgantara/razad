@@ -32,7 +32,7 @@ func TestRenderHTTPS(t *testing.T) {
 	cfg, err := svc.Render(Binding{
 		Name:         "app-two",
 		Domain:       "app2.example.com",
-		UpstreamHost: "10.0.0.8",
+		UpstreamHost: "127.0.0.1",
 		UpstreamPort: 3000,
 		TLS:          true,
 	})

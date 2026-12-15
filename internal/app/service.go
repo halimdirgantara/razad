@@ -830,7 +830,7 @@ func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, s
 	}
 
 	target := filepath.Join(appsDir, appID)
-	if err := replaceDir(target, sourceDir); err != nil {
+	if err := replaceSourceEntries(target, sourceDir); err != nil {
 		return nil, fmt.Errorf("app: replace source: %w", err)
 	}
 
@@ -843,26 +843,43 @@ func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, s
 	return s.repo.FindByIDForUser(userID, appID)
 }
 
-// replaceDir swaps src into target, restoring the old directory if the rename
-// fails. src is consumed; target is removed only after the new tree exists.
-func replaceDir(target, src string) error {
-	old := target + ".upload-old"
-	if err := os.RemoveAll(old); err != nil {
+// replaceSourceEntries swaps the top-level upload source while preserving the
+// helper-owned runtime tree (releases/, shared/, source/, current). Moving the
+// whole apps/<id> directory would make RemoveAll hit root-owned releases and
+// break every upload after the first deploy.
+func replaceSourceEntries(target, src string) error {
+	if err := os.MkdirAll(target, 0o711); err != nil {
 		return err
 	}
-	if _, err := os.Stat(target); err == nil {
-		if err := os.Rename(target, old); err != nil {
+	reserved := map[string]bool{
+		"releases": true, "shared": true, "source": true, "current": true,
+		".upload-old": true,
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if reserved[entry.Name()] {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(target, entry.Name())); err != nil {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
+	}
+	srcEntries, err := os.ReadDir(src)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(src, target); err != nil {
-		_ = os.Rename(old, target)
-		return err
+	for _, entry := range srcEntries {
+		if reserved[entry.Name()] {
+			return fmt.Errorf("reserved source name: %s", entry.Name())
+		}
+		if err := os.Rename(filepath.Join(src, entry.Name()), filepath.Join(target, entry.Name())); err != nil {
+			return err
+		}
 	}
-	_ = os.RemoveAll(old)
-	return nil
+	return os.RemoveAll(src)
 }
 
 // writeToTemp streams an upload to a temporary file in workDir.

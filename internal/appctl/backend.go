@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -71,6 +72,9 @@ func (b *Backend) Prepare(appID string) error {
 	if err := b.ensureDir(filepath.Join(b.Paths.rootDir(), "apps"), 0o711, b.DaemonUID, b.RazadGID); err != nil {
 		return err
 	}
+	// Clean a source-swap leftover from older daemons; it can contain
+	// root-owned releases and only the helper can remove it.
+	_ = os.RemoveAll(filepath.Join(b.Paths.appDir(appID), ".upload-old"))
 	for _, item := range []struct {
 		path string
 		mode os.FileMode
@@ -246,7 +250,7 @@ func copyTreeSkip(src, dst string, skipTop map[string]bool) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("appctl: refusing special file %s", path)
 		}
-		in, err := os.Open(path)
+		in, err := openRegularNoFollow(path)
 		if err != nil {
 			return err
 		}
@@ -255,7 +259,7 @@ func copyTreeSkip(src, dst string, skipTop map[string]bool) error {
 		if mode == 0 {
 			mode = 0o600
 		}
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, mode)
 		if err != nil {
 			return err
 		}
@@ -325,7 +329,7 @@ func (b *Backend) SnapshotData(appID string) (string, error) {
 	}
 	stamp := b.Now().UTC().Format("20060102T150405Z")
 	dst := filepath.Join(dstDir, stamp+".sqlite")
-	in, err := os.Open(src)
+	in, err := openRegularNoFollow(src)
 	if err != nil {
 		return "", err
 	}
@@ -447,6 +451,23 @@ func (b *Backend) Dispatch(req Request) Response {
 // copyTreeOutput copies build artifacts back into a daemon-owned workdir. It
 // accepts relative symlinks (npm .bin is full of them) but refuses absolute
 // links and links that escape the destination.
+func openRegularNoFollow(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("appctl: %s is not a regular file", path)
+	}
+	return f, nil
+}
+
 func copyTreeOutput(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -481,7 +502,7 @@ func copyTreeOutput(src, dst string) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("appctl: refusing special file %s", path)
 		}
-		in, err := os.Open(path)
+		in, err := openRegularNoFollow(path)
 		if err != nil {
 			return err
 		}
@@ -490,7 +511,7 @@ func copyTreeOutput(src, dst string) error {
 		if mode == 0 {
 			mode = 0o600
 		}
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, mode)
 		if err != nil {
 			return err
 		}

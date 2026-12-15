@@ -295,14 +295,8 @@ func validateUpstreamHost(host string) error {
 	if host == "" {
 		return fmt.Errorf("empty upstream host")
 	}
-	if strings.ContainsAny(host, " /	\n") {
-		return fmt.Errorf("upstream host contains whitespace")
-	}
-	if net.ParseIP(host) != nil {
-		return nil
-	}
-	if !hostnameRe.MatchString(host) {
-		return fmt.Errorf("upstream host %q is not valid", host)
+	if host != "127.0.0.1" {
+		return fmt.Errorf("upstream host must be 127.0.0.1, got %q", host)
 	}
 	return nil
 }

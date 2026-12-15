@@ -4,6 +4,13 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.26
+
+Migrasi `0014_app_ports` memberi setiap app port loopback unik mulai 3000
+(`apps.port`). Proxy hanya menerima `upstream_host=127.0.0.1` dan port milik app
+dalam organisasi. Upload berulang tidak lagi memindahkan `releases/`; source
+diganti per-entry dan sisa `.upload-old` dibersihkan helper.
+
 ## v0.16.20
 
 Helper v0.16.20 harus dipasang bersama daemon. `appenv`, `logs/<id>`, dan

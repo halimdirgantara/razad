@@ -133,10 +133,11 @@ func (r *Repository) DomainVerified(orgID, name string) (bool, error) {
 	return d.OrganizationID == orgID && d.Status == "active", nil
 }
 
-// PortInOrg reports whether a target port is registered to the organization.
+// PortInOrg reports whether a port is allocated to an app in the organization.
+// A free-form domain target_port is not proof of ownership; the app row is.
 func (r *Repository) PortInOrg(orgID string, port int) (bool, error) {
 	var exists int
-	err := r.db.QueryRow(`SELECT 1 FROM domains WHERE organization_id = ? AND target_port = ? LIMIT 1`, orgID, port).Scan(&exists)
+	err := r.db.QueryRow(`SELECT 1 FROM apps a JOIN projects p ON p.id = a.project_id WHERE p.organization_id = ? AND a.port = ? LIMIT 1`, orgID, port).Scan(&exists)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}

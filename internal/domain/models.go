@@ -124,6 +124,7 @@ type App struct {
 	StartCmd   string    `json:"start_cmd,omitempty" db:"start_cmd"`
 	BuildCmd   string    `json:"build_cmd,omitempty" db:"build_cmd"`
 	DomainID   string    `json:"domain_id,omitempty" db:"domain_id"`
+	Port       int       `json:"port" db:"port"`
 	Status     string    `json:"status" db:"status"` // created, deploying, running, stopped, failed, deleted
 	CreatedAt  time.Time `json:"created_at" db:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at" db:"updated_at"`

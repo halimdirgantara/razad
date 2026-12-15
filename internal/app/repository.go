@@ -21,11 +21,11 @@ func NewRepository(db *sql.DB) *Repository {
 }
 
 const appColumns = `a.id, a.project_id, a.name, a.slug, a.git_url, a.source_type,
-	a.runtime, a.start_cmd, a.build_cmd, a.domain_id, a.status,
+	a.runtime, a.start_cmd, a.build_cmd, a.domain_id, a.port, a.status,
 	a.created_at, a.updated_at`
 
 const appBareColumns = `id, project_id, name, slug, git_url, source_type,
-	runtime, start_cmd, build_cmd, domain_id, status,
+	runtime, start_cmd, build_cmd, domain_id, port, status,
 	created_at, updated_at`
 
 type scanner interface {
@@ -40,7 +40,7 @@ func scanApp(row scanner) (*domain.App, error) {
 	var domainID sql.NullString
 	if err := row.Scan(
 		&app.ID, &app.ProjectID, &app.Name, &app.Slug, &gitURL, &app.SourceType,
-		&app.Runtime, &startCmd, &buildCmd, &domainID, &app.Status,
+		&app.Runtime, &startCmd, &buildCmd, &domainID, &app.Port, &app.Status,
 		&app.CreatedAt, &app.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -59,7 +59,7 @@ func scanApps(rows *sql.Rows) ([]domain.App, error) {
 		var gitURL, startCmd, buildCmd, domainID sql.NullString
 		if err := rows.Scan(
 			&a.ID, &a.ProjectID, &a.Name, &a.Slug, &gitURL, &a.SourceType,
-			&a.Runtime, &startCmd, &buildCmd, &domainID, &a.Status,
+			&a.Runtime, &startCmd, &buildCmd, &domainID, &a.Port, &a.Status,
 			&a.CreatedAt, &a.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("app: list scan: %w", err)
@@ -266,13 +266,13 @@ func (r *Repository) CreateForUser(userID, orgID, projectID, name, gitURL, runti
 	app := &domain.App{}
 	var gitURLOut, startCmdOut, buildCmd, domainID sql.NullString
 	err = r.db.QueryRow(
-		`INSERT INTO apps (id, project_id, name, slug, git_url, source_type, runtime, start_cmd, status, created_at, updated_at)
-		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, 'created', datetime('now'), datetime('now'))
+		`INSERT INTO apps (id, project_id, name, slug, git_url, source_type, runtime, start_cmd, port, status, created_at, updated_at)
+		 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(port), 2999) + 1 FROM apps), 'created', datetime('now'), datetime('now'))
 		 RETURNING `+appBareColumns,
 		resolvedProjectID, name, slug, nullable(gitURL), sourceType, runtime, nullable(startCmd),
 	).Scan(
 		&app.ID, &app.ProjectID, &app.Name, &app.Slug, &gitURLOut, &app.SourceType,
-		&app.Runtime, &startCmdOut, &buildCmd, &domainID, &app.Status,
+		&app.Runtime, &startCmdOut, &buildCmd, &domainID, &app.Port, &app.Status,
 		&app.CreatedAt, &app.UpdatedAt,
 	)
 	if err != nil {

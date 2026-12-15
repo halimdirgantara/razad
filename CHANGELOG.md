@@ -2,6 +2,24 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.26] - 2026-12-15
+
+### Fixed
+- **Repeated uploads keep the runtime tree.** Upload replaces only top-level
+  source entries and preserves `releases/`, `shared/`, `source/`, and
+  `current`; the helper removes stale `.upload-old` leftovers. Four consecutive
+  uploads on a running app and delete were verified on the VM.
+- **Proxy upstream is constrained.** Every app gets a system-allocated unique
+  port (migration `0014`); `PortInOrg` checks app ownership, not a free-form
+  domain `target_port`. Upstream host must be `127.0.0.1`.
+- **Build artifact copy refuses symlinks.** Source files are opened with
+  `O_NOFOLLOW` and verified as regular files; copy targets also use
+  `O_NOFOLLOW`.
+
+### Migration
+- `0014_app_ports` assigns existing apps unique ports starting at 3000 and adds
+  `apps.port`.
+
 ## [0.16.25] - 2026-12-15
 
 ### Added

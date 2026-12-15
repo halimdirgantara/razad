@@ -87,3 +87,39 @@ func TestHandlerApplyAndRollback(t *testing.T) {
 		t.Fatalf("rollback did not restore config: %s", string(data))
 	}
 }
+
+type fakeProxyDomains struct{ port int }
+
+func (f fakeProxyDomains) DomainInOrg(string, string) (bool, error)     { return true, nil }
+func (f fakeProxyDomains) DomainVerified(string, string) (bool, error) { return true, nil }
+func (f fakeProxyDomains) PortInOrg(_ string, port int) (bool, error)  { return port == f.port, nil }
+
+func TestApplyRejectsUnallocatedAndNonLoopbackUpstream(t *testing.T) {
+	h := NewHandler(NewService(t.TempDir()), nil)
+	h.SetDomainLookup(fakeProxyDomains{port: 3003})
+	cases := []struct {
+		name string
+		host string
+		port int
+		code int
+	}{
+		{"unallocated port", "127.0.0.1", 4000, http.StatusForbidden},
+		{"metadata host", "169.254.169.254", 3003, http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]any{
+				"name": "app-one", "domain": "app.example.com",
+				"upstream_host": tc.host, "upstream_port": tc.port,
+			})
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/proxy/apply", bytes.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), auth.ContextUserIDKey, "user-1"))
+			req = req.WithContext(requestctx.WithOrgID(req.Context(), "org-1"))
+			rr := httptest.NewRecorder()
+			h.Apply(rr, req)
+			if rr.Code != tc.code {
+				t.Fatalf("status=%d want %d body=%s", rr.Code, tc.code, rr.Body.String())
+			}
+		})
+	}
+}
