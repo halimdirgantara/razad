@@ -4,6 +4,11 @@ Razad adalah satu binary (`razad-daemon`) dengan panel yang tertanam dan databas
 Migrasi SQL ikut tertanam di binary dan dijalankan saat start selama auto-migrate aktif
 (`RAZAD_AUTO_MIGRATE`, default `true`).
 
+## v0.16.28
+
+Start-up tidak lagi mengubah data root menjadi `0700`; root tetap `0711` agar
+build sandbox dan app UID bisa traverse setelah restart.
+
 ## v0.16.27
 
 Upload kini masuk ke `inbox/<appID>/source` milik daemon lalu helper

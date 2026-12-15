@@ -221,7 +221,7 @@ func main() {
 	// --- Health Collector ---
 	healthCollector := server.NewCollector(cfg.DataDir)
 
-	_ = os.Chmod(cfg.DataDir, 0o700)
+	_ = os.Chmod(cfg.DataDir, 0o711)
 	_ = os.MkdirAll(filepath.Join(cfg.DataDir, "logs"), 0o700)
 	_ = os.Chmod(filepath.Join(cfg.DataDir, "logs"), 0o700)
 

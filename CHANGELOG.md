@@ -2,6 +2,13 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.28] - 2026-12-15
+
+### Fixed
+- Keep the data root `0711` on daemon startup. `0o700` blocked app UIDs from
+  traversing to their sandbox/tmp directories, so `systemd-run --working-directory`
+  builds failed with `CHDIR`; v0.16.27 exposed this on restart.
+
 ## [0.16.27] - 2026-12-15
 
 ### Changed
