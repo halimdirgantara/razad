@@ -88,6 +88,9 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 	if err := b.ensureDir(b.Paths.tmpDir(appID), 0o700, uid, gid); err != nil {
 		return err
 	}
+	if err := b.ensureDir(filepath.Join(b.Paths.rootDir(), "logs"), 0o750, 0, b.RazadGID); err != nil {
+		return err
+	}
 	if err := b.ensureDir(b.Paths.logDir(appID), 0o750, 0, b.RazadGID); err != nil {
 		return err
 	}

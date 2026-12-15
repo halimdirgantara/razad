@@ -60,6 +60,11 @@ func (b *Backend) Prepare(appID string) error {
 			return err
 		}
 	}
+	// The daemon reads app logs through the razad group; the parent must be
+	// traversable by it even though the leaf stays root-owned.
+	if err := b.ensureDir(filepath.Join(b.Paths.rootDir(), "logs"), 0o750, 0, b.RazadGID); err != nil {
+		return err
+	}
 	for _, item := range []struct {
 		path string
 		mode os.FileMode
