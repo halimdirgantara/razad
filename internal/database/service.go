@@ -197,6 +197,12 @@ func engineCommand(inst *Instance, runtimeDir string) (string, error) {
 
 func (s *Service) prepareRuntimeDirs(inst *Instance) error {
 	dir := s.instanceDataDir(inst.ID)
+	if err := os.MkdirAll(s.instanceDir(inst.ID), 0o700); err != nil {
+		return fmt.Errorf("database: create instance dir: %w", err)
+	}
+	if err := os.Chmod(s.instanceDir(inst.ID), 0o700); err != nil {
+		return fmt.Errorf("database: secure instance dir: %w", err)
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("database: create data dir: %w", err)
 	}
@@ -220,6 +226,28 @@ func (s *Service) prepareRuntimeDirs(inst *Instance) error {
 // encryptSecret encrypts a value if an Encrypter is configured; otherwise it
 // returns the plaintext unchanged. This keeps backward compatibility with
 // tests that don't install crypto.
+// HardenPermissions fixes permissions on instances created by older versions.
+func (s *Service) HardenPermissions() error {
+	root := filepath.Join(s.baseDir(), "databases")
+	entries, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, entry.Name())
+		_ = os.Chmod(dir, 0o700)
+		_ = os.Chmod(filepath.Join(dir, "data"), 0o700)
+		_ = os.Chmod(filepath.Join(dir, "database.db"), 0o600)
+	}
+	return nil
+}
+
 func (s *Service) encryptSecret(plaintext string) (string, error) {
 	if s.enc == nil {
 		return plaintext, nil

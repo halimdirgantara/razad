@@ -2,6 +2,12 @@
 
 All notable changes to Razad will be documented in this file.
 
+## [0.16.33] - 2026-12-15
+
+### Fixed
+- Harden existing database instances at daemon startup: instance directory and
+  data directory `0700`, SQLite `0600`, without requiring a new deploy.
+
 ## [0.16.32] - 2026-12-15
 
 ### Fixed

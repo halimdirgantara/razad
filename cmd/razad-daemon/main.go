@@ -250,6 +250,7 @@ func main() {
 	// --- Database ---
 	dbRepo := database.NewRepository(db)
 	dbSvc := database.NewService(dbRepo, procRunner, cfg.DataDir)
+	_ = dbSvc.HardenPermissions()
 	dbSvc.SetEncrypter(enc)
 	dbSvc.SetAuditor(auditSvc)
 	dbHandler := database.NewHandler(dbSvc)
