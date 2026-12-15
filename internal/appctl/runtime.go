@@ -94,7 +94,8 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 	// appenv is shared by every app and is read by systemd as root. Keep it
 	// root-owned: an app must never be able to plant a symlink named
 	// <other-app>.env.
-	if err := b.ensureDir(filepath.Dir(b.Paths.envFile(appID)), 0o700, 0, 0); err != nil {
+	envDir := filepath.Dir(b.Paths.envFile(appID))
+	if err := b.ensureDir(envDir, 0o700, 0, 0); err != nil {
 		return err
 	}
 	release := b.Paths.release(appID, deploymentID)

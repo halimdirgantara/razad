@@ -89,7 +89,16 @@ func (b *Backend) ensureParent(path string, mode os.FileMode, uid, gid int) erro
 	if err := os.MkdirAll(path, mode); err != nil {
 		return err
 	}
-	return b.safeLeaf(path, b.Chown, uid, gid)
+	// The data root and its parents belong to the daemon; changing their
+	// owner makes the SQLite database read-only. Only the leaf is chowned.
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("appctl: %s must be a real directory", path)
+	}
+	return nil
 }
 
 func (b *Backend) ensureDir(path string, mode os.FileMode, uid, gid int) error {

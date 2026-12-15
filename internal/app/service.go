@@ -673,8 +673,13 @@ func (s *Service) Restart(ctx context.Context, userID, appID string) (*domain.Ap
 		return nil, err
 	}
 
-	if err := s.proc.Restart(ctx, appID); err != nil {
-		return nil, fmt.Errorf("app: restart: %w", err)
+	// Stop first, then Start from current. Calling Runner.Restart would ask
+	// systemd to restart a unit that may be failed or absent and never reach
+	// the import/current logic; a failed unit answers exit status 5.
+	if s.proc != nil {
+		if err := s.proc.Stop(ctx, appID); err != nil {
+			slog.Debug("restart: no previous process", "app", appID, "error", err)
+		}
 	}
 	if s.logStreams != nil {
 		s.logStreams.WatchApp(appID)
