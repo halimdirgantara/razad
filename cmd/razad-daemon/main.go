@@ -196,6 +196,14 @@ func main() {
 	}
 	procRunnerCfg.Socket = os.Getenv("RAZAD_APPCTL_SOCKET")
 	procRunner := process.New(procRunnerCfg)
+	runnerName := procRunnerCfg.Runner
+	if runnerName == "" {
+		if procRunnerCfg.Socket != "" {
+			runnerName = "privileged"
+		} else {
+			runnerName = "local"
+		}
+	}
 
 	settingsHandler := settings.NewHandler(authSvc, orgRepo, settings.Info{
 		Version:           Version,
@@ -203,7 +211,7 @@ func main() {
 		Port:              cfg.Port,
 		DataDir:           cfg.DataDir,
 		DBPath:            cfg.Database.DSN,
-		Runner:            procRunnerCfg.Runner,
+		Runner:            runnerName,
 		SessionTTLMinutes: cfg.Auth.SessionTTLMinutes,
 		DiskWarnPercent:   cfg.Disk.WarnPercent,
 		DiskCritPercent:   cfg.Disk.CritPercent,
@@ -376,7 +384,7 @@ func main() {
 	servicesHandler := services.NewHandler(jobSvc, wsHub, logStreamer, notifSvc, services.Info{
 		Version:     Version,
 		Mode:        cfg.Mode,
-		Runner:      procRunnerCfg.Runner,
+		Runner:      runnerName,
 		TickSeconds: int(job.TickInterval.Seconds()),
 		StartedAt:   startedAt,
 	})
@@ -386,7 +394,7 @@ func main() {
 		SessionTTLMinutes: cfg.Auth.SessionTTLMinutes,
 		AllowedOrigins:    cfg.AllowedOrigins,
 		AutoMigrate:       cfg.AutoMigrate,
-		Runner:            procRunnerCfg.Runner,
+		Runner:            runnerName,
 	})
 	policiesHandler.SetAuditor(auditSvc)
 	diskHandler := disk.NewHandler(diskSvc)

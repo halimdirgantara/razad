@@ -35,6 +35,11 @@ func main() {
 		os.Exit(1)
 	}
 	backend.NginxDir = *nginxDir
+	if account, err := user.Lookup("razad"); err == nil {
+		if uid, err := strconv.Atoi(account.Uid); err == nil {
+			backend.DaemonUID = uid
+		}
+	}
 	if group, err := user.LookupGroup("razad"); err == nil {
 		if gid, err := strconv.Atoi(group.Gid); err == nil {
 			backend.RazadGID = gid

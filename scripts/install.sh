@@ -182,6 +182,18 @@ WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
     systemctl enable --now razad-appctl.socket
+
+    # Point the daemon at the helper now that the socket exists. Without this
+    # drop-in the daemon silently runs apps under its own UID (`local` runner).
+    install -d -m 0755 /etc/systemd/system/razad.service.d
+    cat > /etc/systemd/system/razad.service.d/10-appctl.conf <<EOF
+[Service]
+Environment=RAZAD_APPCTL_SOCKET=${APPCTL_SOCKET}
+EOF
+    systemctl daemon-reload
+    if systemctl is-active --quiet "${SERVICE_NAME}"; then
+        systemctl restart "${SERVICE_NAME}"
+    fi
 }
 
 run_daemon_install() {

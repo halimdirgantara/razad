@@ -88,6 +88,9 @@ func (b *Backend) Start(ctx context.Context, appID, deploymentID, command string
 	if err := b.ensureDir(b.Paths.tmpDir(appID), 0o700, uid, gid); err != nil {
 		return err
 	}
+	if err := b.ensureDir(b.Paths.appDir(appID), 0o711, b.DaemonUID, b.RazadGID); err != nil {
+		return err
+	}
 	if err := b.ensureDir(filepath.Join(b.Paths.rootDir(), "logs"), 0o750, 0, b.RazadGID); err != nil {
 		return err
 	}
@@ -272,7 +275,7 @@ func (b *Backend) StartLegacy(ctx context.Context, appID, command string, env ma
 		if err != nil {
 			return err
 		}
-		if err := b.ensureDir(b.Paths.releases(appID), 0o700, uid, gid); err != nil {
+		if err := b.ensureDir(b.Paths.releases(appID), 0o711, 0, 0); err != nil {
 			return err
 		}
 		if err := b.chownTree(dst, uid, gid); err != nil {
@@ -313,7 +316,7 @@ func (b *Backend) StartDeployment(ctx context.Context, appID, deploymentID, comm
 	if err != nil {
 		return err
 	}
-	if err := b.ensureDir(b.Paths.releases(appID), 0o700, 0, 0); err != nil {
+	if err := b.ensureDir(b.Paths.releases(appID), 0o711, 0, 0); err != nil {
 		return err
 	}
 	if err := b.chownTreeAllowSymlinks(dst, uid, gid); err != nil {
@@ -339,6 +342,9 @@ func (b *Backend) StartCurrent(ctx context.Context, appID, command string, env m
 	deploymentID := filepath.Base(target)
 	if !deploymentIDPattern.MatchString(deploymentID) {
 		return fmt.Errorf("appctl: invalid current release")
+	}
+	if info, err := os.Lstat(b.Paths.release(appID, deploymentID)); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("appctl: no current release")
 	}
 	return b.Start(ctx, appID, deploymentID, command, env)
 }

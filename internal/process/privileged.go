@@ -31,6 +31,11 @@ func envMap(env []string) map[string]string {
 	return out
 }
 
+// Prepare repairs ownership before the daemon writes an upload workdir.
+func (r *privilegedRunner) Prepare(ctx context.Context, name string) error {
+	return r.client.Prepare(ctx, name)
+}
+
 func (r *privilegedRunner) Start(ctx context.Context, name, command string, env []string, workDir string) error {
 	_, err := r.client.Call(ctx, appctl.Request{
 		Method: appctl.MethodStartCurrent, AppID: name, Command: command, Env: envMap(env),

@@ -328,6 +328,15 @@ func (s *Service) deploy(ctx context.Context, userID, appID, version, deployment
 		_ = s.repo.UpdateDeploymentStatus(deployment.ID, "running", "Preparing deployment workspace")
 	}
 
+	// Repair helper-owned ownership before the daemon writes apps/<id>.
+	if preparer, ok := s.proc.(interface {
+		Prepare(context.Context, string) error
+	}); ok {
+		if err := preparer.Prepare(ctx, appID); err != nil {
+			return nil, s.failDeployment(appID, deployment.ID, fmt.Sprintf("prepare ownership: %v", err))
+		}
+	}
+
 	// Uploaded apps keep their workdir: deleting it would destroy the only
 	// copy of the source, because fetchSource is a no-op without a git URL.
 	workDir := filepath.Join(s.dataDir, "apps", appID)
@@ -778,6 +787,13 @@ func (s *Service) UploadSource(userID, appID, filename string, body io.Reader, s
 	}
 	if app.GitURL != "" {
 		return nil, ErrUploadGitApp
+	}
+	if preparer, ok := s.proc.(interface {
+		Prepare(context.Context, string) error
+	}); ok {
+		if err := preparer.Prepare(context.Background(), appID); err != nil {
+			return nil, fmt.Errorf("app: prepare ownership: %w", err)
+		}
 	}
 	if size > MaxUploadBytes {
 		return nil, fmt.Errorf("app: upload too large (%d > %d bytes)", size, MaxUploadBytes)

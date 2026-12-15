@@ -19,13 +19,14 @@ type UserManager interface {
 // Backend performs fixed-root filesystem work. Chown is injectable so unit
 // tests can run without root; production uses Lchown.
 type Backend struct {
-	Paths    Paths
-	Users    UserManager
-	NginxDir string
-	RazadGID int
-	Chown    func(path string, uid, gid int) error
-	Now      func() time.Time
-	exec     ExecFunc
+	Paths     Paths
+	Users     UserManager
+	NginxDir  string
+	RazadGID  int
+	DaemonUID int
+	Chown     func(path string, uid, gid int) error
+	Now       func() time.Time
+	exec      ExecFunc
 }
 
 // NewBackend creates a backend rooted at root.
@@ -65,19 +66,31 @@ func (b *Backend) Prepare(appID string) error {
 	if err := b.ensureDir(filepath.Join(b.Paths.rootDir(), "logs"), 0o750, 0, b.RazadGID); err != nil {
 		return err
 	}
+	// apps/ is written by the daemon (upload temp dirs) and traversed by app
+	// UIDs; it must not be root-only.
+	if err := b.ensureDir(filepath.Join(b.Paths.rootDir(), "apps"), 0o711, b.DaemonUID, b.RazadGID); err != nil {
+		return err
+	}
 	for _, item := range []struct {
 		path string
 		mode os.FileMode
 	}{
-		{b.Paths.appDir(appID), 0o700},
+		{b.Paths.appDir(appID), 0o711},
 		{b.Paths.source(appID), 0o500},
-		{b.Paths.releases(appID), 0o700},
+		{b.Paths.releases(appID), 0o711},
 		{b.Paths.shared(appID), 0o700},
 		{b.Paths.tmpDir(appID), 0o700},
 		{b.Paths.logDir(appID), 0o750},
 		{b.Paths.inbox(appID), 0o700},
 	} {
-		if err := b.ensureDir(item.path, item.mode, uid, gid); err != nil {
+		itemUID, itemGID := uid, gid
+		if item.path == b.Paths.appDir(appID) {
+			itemUID, itemGID = b.DaemonUID, b.RazadGID
+		}
+		if item.path == b.Paths.releases(appID) {
+			itemUID, itemGID = 0, 0
+		}
+		if err := b.ensureDir(item.path, item.mode, itemUID, itemGID); err != nil {
 			return err
 		}
 	}

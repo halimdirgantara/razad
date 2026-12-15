@@ -235,6 +235,12 @@ func (c *Client) ApplyProxy(ctx context.Context, stem, config string) error {
 	return err
 }
 
+// Prepare asks the helper to create/repair the app-owned directory tree.
+func (c *Client) Prepare(ctx context.Context, appID string) error {
+	_, err := c.Call(ctx, Request{Method: MethodPrepare, AppID: appID})
+	return err
+}
+
 // Remove asks the helper to delete every app-owned release and runtime file.
 func (c *Client) Remove(ctx context.Context, appID string) error {
 	_, err := c.Call(ctx, Request{Method: MethodRemove, AppID: appID})

@@ -15,9 +15,11 @@ No Docker required. No Kubernetes. Just a single Go binary, Linux services, and 
 - **Auth & Tenancy** — Login, sessions, organizations, and membership-based access control.
 - **App Management** — Create apps from Git projects, manage runtime metadata, deploy, stop, restart, and delete.
 - **Encrypted Environment Variables** — App env vars are encrypted at rest.
-- **Process Management** — Local process runner for development/testing; systemd-backed production runner is being completed in code.
+- **Process Management** — Local process runner for development/testing; production installs use the root `razad-appctl` helper with one Linux UID per app. `local` runs every app under the daemon UID, so only use it with fully trusted accounts.
 - **Health & Logs** — Node health snapshots and WebSocket log streaming.
 - **Embedded UI** — SvelteKit frontend built into the Go binary.
+
+> The installer enables `RAZAD_APPCTL_SOCKET` automatically. Verify Settings → System reports `Process runner: privileged`; `local` means app isolation is off and all accounts are trusted.
 
 ---
 
